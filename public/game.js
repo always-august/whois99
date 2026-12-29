@@ -1,0 +1,605 @@
+// 누구구구 웹 테스트판 (WASD + 마우스). Unity 클라이언트와 같은 복셀 에셋(/vox)과 같은 서버 규칙을 쓴다.
+// 좌표: 게임(x, z)은 Unity 와 같고, three.js 에서는 z 를 뒤집어 (x, y, -z) 로 그린다.
+import * as THREE from 'three';
+import { BIRD, HUNTER, collide, angDiff, rayWorld, raySphere } from './shared.js';
+
+const $ = (id) => document.getElementById(id);
+const SNAP = 1 / 15, SCALE = 1.17, D2R = Math.PI / 180;
+
+// ------------------------------------------------------------ 렌더러와 월드
+const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.95;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xccdbed);
+scene.fog = new THREE.FogExp2(0xccdbed, 0.0045);
+const cam = new THREE.PerspectiveCamera(58, 1, 0.05, 4000);
+scene.add(new THREE.HemisphereLight(0xa8c0e8, 0x6a6660, 1.5));
+const sun = new THREE.DirectionalLight(0xffeed2, 2.6);
+sun.position.set(22.8, 35, -42.8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 120 });
+sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
+scene.add(sun);
+function resize() { renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+const texLoader = new THREE.TextureLoader();
+function palette(name) {
+  const t = texLoader.load('/vox/' + name + '.png');
+  t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshLambertMaterial({ map: t });
+}
+// VXM1: 4바이트 표식 'VXM1', int32 정점 수, int32 인덱스 수, float32 위치(Unity 좌표), float32 uv, uint32 인덱스
+async function loadVox(name) {
+  const buf = await (await fetch('/vox/' + name + '.bytes')).arrayBuffer();
+  const [nv, ni] = new Int32Array(buf, 4, 2);
+  const pos = new Float32Array(buf.slice(12, 12 + nv * 12));
+  for (let i = 2; i < pos.length; i += 3) pos[i] = -pos[i];
+  const uv = new Float32Array(buf.slice(12 + nv * 12, 12 + nv * 20));
+  const idx = new Uint32Array(buf.slice(12 + nv * 20, 12 + nv * 20 + ni * 4));
+  for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }   // z 를 뒤집었으니 감는 방향도 뒤집는다
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.computeVertexNormals();
+  return g;
+}
+const U = (p) => new THREE.Vector3(p[0], p[1], -p[2]);          // Unity 위치 → three
+const rot = (o, ux, uy, uz) => o.rotation.set(-ux * D2R, -uy * D2R, uz * D2R, 'YXZ');   // Unity 오일러(도) → three
+
+const PIGEON_PARTS = ['body', 'neck', 'head', 'wingL', 'wingR', 'wingL_open', 'wingR_open', 'legL', 'legR'];
+const GUARD_PARTS = ['body', 'legL', 'legR', 'aim'];
+const A = { geo: {}, pigeonMats: [], ready: false };
+async function loadAssets() {
+  const worldMat = palette('palette');
+  A.guardMat = palette('guard_pal');
+  for (let i = 0; i < 6; i++) A.pigeonMats.push(palette('pigeon_pal_' + i));
+  [A.pigeon, A.guard] = await Promise.all(['pigeon', 'guard'].map((n) => fetch('/vox/' + n + '.json').then((r) => r.json())));
+  await Promise.all([
+    ...PIGEON_PARTS.map(async (p) => { A.geo['pigeon_' + p] = await loadVox('pigeon_' + p); }),
+    ...GUARD_PARTS.map(async (p) => { A.geo['guard_' + p] = await loadVox('guard_' + p); }),
+  ]);
+  A.ready = true;
+  for (let i = 0; i < 14; i++) addBird(-1 - i, (Math.random() - 0.5) * 16 - 3, (Math.random() - 0.5) * 10 + 9, Math.random() * 6.28, i);
+  const roof = new THREE.Mesh(await loadVox('roof'), worldMat);
+  roof.castShadow = roof.receiveShadow = true;
+  scene.add(roof);
+  scene.add(new THREE.Mesh(await loadVox('city'), worldMat));      // 건물 몸통
+  // 주변 풍경 대신 건물 아래로 구름 바다를 깐다
+  const clouds = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xeef2fa }));
+  clouds.position.y = -38; scene.add(clouds);
+  $('loading').remove();
+}
+
+// ------------------------------------------------------------ 비둘기 / 경비 모델
+const blobGeo = new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2);
+const blobMat = new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.28, depthWrite: false });
+function makeBirdView(variant) {
+  const mat = A.pigeonMats[Math.abs(variant) % 6], pv = (n) => U(A.pigeon[n].pivot);
+  const root = new THREE.Group(), model = new THREE.Group(), torso = new THREE.Group(), neckT = new THREE.Group();
+  root.add(model); model.scale.setScalar(SCALE);
+  const hip = new THREE.Vector3(0, A.pigeon.legL.pivot[1], -A.pigeon.legL.pivot[2]);
+  torso.position.copy(hip); model.add(torso);
+  const part = (n, par, pos) => { const m = new THREE.Mesh(A.geo['pigeon_' + n], mat); m.castShadow = true; m.position.copy(pos); par.add(m); return m; };
+  part('body', torso, pv('body').sub(hip));
+  const neckRest = pv('neck').sub(hip);
+  neckT.position.copy(neckRest); torso.add(neckT);
+  const headRel = pv('head').sub(pv('neck'));
+  const v = {
+    root, model, torso, neckT, neckRest, headRel, legLen: A.pigeon.legL.pivot[1], spread: false,
+    neck: part('neck', neckT, new THREE.Vector3()), head: part('head', neckT, headRel),
+    wingL: part('wingL', torso, pv('wingL').sub(hip)), wingR: part('wingR', torso, pv('wingR').sub(hip)),
+    wingLO: part('wingL_open', torso, pv('wingL_open').sub(hip)), wingRO: part('wingR_open', torso, pv('wingR_open').sub(hip)),
+    legL: part('legL', model, pv('legL')), legR: part('legR', model, pv('legR')),
+    blob: new THREE.Mesh(blobGeo, blobMat),
+  };
+  v.wingLO.visible = v.wingRO.visible = false;
+  v.blob.position.y = 0.012; root.add(v.blob);
+  scene.add(root);
+  return v;
+}
+// Unity BirdView.Pose 와 같은 식
+function poseBird(b, time) {
+  const v = b.v, s = b.starveA, mv = Math.min(1, b.speed / BIRD.walk), flying = b.fly >= 0;
+  const lift = b.hop >= 0 ? Math.sin(b.hop / BIRD.hopTime * Math.PI) * 0.55 : 0;
+  const sp = b.hop >= 0 || flying;
+  if (sp !== v.spread) { v.spread = sp; v.wingL.visible = v.wingR.visible = !sp; v.wingLO.visible = v.wingRO.visible = sp; }
+  const sw = Math.sin(b.phase);
+  if (sp) { const f = Math.sin(time * 38 + b.id) * 50; rot(v.wingLO, 0, 0, f); rot(v.wingRO, 0, 0, -f); }
+  else { rot(v.wingL, -sw * 24 * s * mv, 0, 26 * s); rot(v.wingR, sw * 24 * s * mv, 0, -26 * s); }
+  v.root.position.set(b.x, flying ? b.y : 0, -b.z);
+  v.root.rotation.y = -b.h;
+  const stretch = 2.2 * s;
+  v.model.position.y = lift + Math.abs(sw) * (0.01 + 0.035 * s) * mv + v.legLen * stretch * SCALE;
+  rot(v.model, 0, 0, sw * 5 * s * mv);
+  rot(v.torso, b.peckA * 16 * (1 - s) + (flying ? -25 : 0) - s * 72, 0, 0);
+  v.neckT.position.copy(v.neckRest); v.neckT.position.z -= Math.sin(b.phase * 2) * 0.028 * mv * (1 - s);
+  rot(v.neckT, b.peckA * (52 + Math.sin(time * 15 + b.id) * 22 + 60 * s) + s * 72, 0, 0);
+  v.neck.scale.y = 1 + 1.5 * s;
+  v.head.position.copy(v.headRel); v.head.position.y += v.headRel.y * 1.5 * s;
+  const la = sw * (38 - 8 * s) * mv;
+  rot(v.legL, la, 0, 0); rot(v.legR, -la, 0, 0);
+  v.legL.scale.set(1 + 0.2 * s, 1 + stretch, 1 + 0.2 * s); v.legR.scale.copy(v.legL.scale);
+  v.blob.scale.setScalar(0.26 * (1 - lift * 0.7));
+}
+function makeGuardView() {
+  const root = new THREE.Group(), g = { root };
+  for (const n of GUARD_PARTS) {
+    const m = new THREE.Mesh(A.geo['guard_' + n], A.guardMat);
+    m.castShadow = true; m.position.copy(U(A.guard[n].pivot)); root.add(m); g[n] = m;
+  }
+  g.bodyY = g.body.position.y; g.aimZ = g.aim.position.z;
+  scene.add(root);
+  return g;
+}
+function poseGuard() {
+  const g = G.v, mv = Math.min(1, G.speed / 2), sw = Math.sin(G.phase) * 32 * mv;
+  g.root.position.set(G.x, 0, -G.z); g.root.rotation.y = -G.yaw;
+  rot(g.aim, -THREE.MathUtils.clamp(G.pitch + G.recoil * 0.28, -1.2, 0.9) / D2R, 0, 0);
+  const hide = fpv && isGuard() && S.scr === 'play';     // 1인칭: 내 몸은 숨기고 팔과 총만 보인다
+  g.body.visible = g.legL.visible = g.legR.visible = !hide;
+  g.aim.position.z = g.aimZ - (hide ? G.recoil * 0.06 : 0);
+  rot(g.legL, sw, 0, 0); rot(g.legR, -sw, 0, 0);
+  g.body.position.y = g.bodyY + Math.abs(Math.cos(G.phase)) * 0.03 * mv;
+}
+
+// ------------------------------------------------------------ 상태
+const S = { scr: 'home', myId: 0, hostId: 0, code: '', role: 'none', phase: 'lobby', birdId: 0, alive: false, full: 0, catches: 0, ammo: 0, total: 0, left: 0, cd: 0, time: 0, guardName: '', myName: '', roundTime: 180 };
+const birds = new Map(), leaving = [], crumbs = new Map(), fx = [], mates = new Map();   // mates: birdId → { name, el }
+const G = { v: null, x: 0, z: 0, yaw: 0, pitch: 0, tx: 0, tz: 0, tyaw: 0, tpitch: 0, speed: 0, phase: 0, recoil: 0 };
+const me = { x: 0, z: 0, h: 0, peckT: 0, hopT: -1, hopCd: 0, cooCd: 0, shotCd: 0 };
+let yaw = 0, pitch = -0.3, sendAcc = 0, ws = null, formScr = 'home', fpv = false, shake = 0;
+const flash = new THREE.PointLight(0xffc860, 0, 14, 1.5);
+scene.add(flash);
+const keys = new Set();
+const isBird = () => S.role === 'pigeon' && S.alive, isGuard = () => S.role === 'guard';
+
+const cubeGeo = new THREE.BoxGeometry(1, 1, 1);
+function cube(x, y, z, size, color) {
+  const m = new THREE.Mesh(cubeGeo, new THREE.MeshLambertMaterial({ color }));
+  m.position.set(x, y, -z); m.scale.setScalar(size); scene.add(m);
+  return m;
+}
+function addBird(id, x, z, h, variant) {
+  const b = { id, v: makeBirdView(variant), x, z, h, px: x, pz: z, ph: h, tx: x, tz: z, th: h, t: 1, speed: 0, peckA: 0, starveA: 0, hop: -1, fly: -1, y: 0, phase: Math.random() * 9, peck: false, starve: false };
+  birds.set(id, b);
+  return b;
+}
+function clearRound() {
+  for (const b of [...birds.values(), ...leaving]) scene.remove(b.v.root);
+  birds.clear(); leaving.length = 0;
+  for (const c of crumbs.values()) scene.remove(c);
+  crumbs.clear();
+  for (const f of fx) scene.remove(f.m);
+  fx.length = 0;
+  mates.clear(); $('tags').innerHTML = '';
+  if (G.v) { scene.remove(G.v.root); G.v = null; }
+}
+// 식빵 한 장: 갈색 테두리 안에 흰 속살, 위쪽이 살짝 넓다
+function addCrumb(id, x, z) {
+  if (crumbs.has(id)) return;
+  const c = new THREE.Group();
+  const part = (px, py, pz, sx, sy, sz, color) => { const m = new THREE.Mesh(cubeGeo, new THREE.MeshLambertMaterial({ color })); m.position.set(px, py, -pz); m.scale.set(sx, sy, sz); m.castShadow = true; c.add(m); };
+  part(0, 0.020, -0.03, 0.24, 0.040, 0.22, 0xb5712e);
+  part(0, 0.020, 0.10, 0.29, 0.040, 0.10, 0xb5712e);
+  part(0, 0.022, -0.025, 0.20, 0.042, 0.19, 0xf6e7c4);
+  part(0, 0.022, 0.095, 0.25, 0.042, 0.07, 0xf6e7c4);
+  c.position.set(x, 0, -z); c.rotation.y = id * 0.65; scene.add(c); crumbs.set(id, c);
+}
+function puff(x, y, z, color, n, sp) {
+  for (let i = 0; i < n; i++) fx.push({ m: cube(x, y, z, 0.05, color), vx: (Math.random() - 0.5) * sp * 2, vy: Math.random() * sp + 0.5, vz: (Math.random() - 0.5) * sp * 2, life: 0.7, max: 0.7, size: 0.05 });
+}
+function beam(a, b, w = 0.07, color = 0xffd94d, life = 0.2) {
+  const m = cube((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, 1, color);
+  m.material = new THREE.MeshBasicMaterial({ color });
+  m.lookAt(b.x, b.y, -b.z);
+  const len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+  m.scale.set(w, w, len);
+  fx.push({ m, vx: 0, vy: 0, vz: 0, life, max: life, beam: len, w });
+}
+// ------------------------------------------------------------ 소리 (파형을 직접 만들어 쓴다)
+let actx = null; const clips = {};
+function mkClip(sec, fn) {
+  const sr = 22050, n = Math.floor(sr * sec), buf = actx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+  fn(d, sr, n); return buf;
+}
+function initAudio() {
+  if (actx) { if (actx.state === 'suspended') actx.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+  actx = new AC();
+  const rnd = () => Math.random() * 2 - 1, T = 6.283;
+  clips.coo = mkClip(0.65, (d, sr, n) => { let ph = 0; for (let i = 0; i < n; i++) { const t = i / sr; let f = 300, env = 0;
+    if (t < 0.28) { f = 330 + 70 * t / 0.28; env = Math.sin(t / 0.28 * Math.PI); } else if (t > 0.34 && t < 0.62) { const u = (t - 0.34) / 0.28; f = 370 - 80 * u; env = Math.sin(u * Math.PI); }
+    f += Math.sin(t * 28 * T) * 22; ph += f / sr * T; d[i] = Math.sin(ph) * env * 0.5; } });
+  clips.flap = mkClip(0.45, (d, sr, n) => { let lp = 0; for (let i = 0; i < n; i++) { const t = i / sr; lp += (rnd() - lp) * 0.25; d[i] = lp * (Math.sin(t * 17 * T) > 0 ? 1 : 0.15) * Math.exp(-t * 5) * 0.9; } });
+  clips.bang = mkClip(0.9, (d, sr, n) => { let lp = 0; for (let i = 0; i < n; i++) { const t = i / sr; lp += (rnd() - lp) * 0.5;
+    const v = lp * Math.exp(-t * 22) * 1.6 + Math.sin(T * (55 * t + 60 * (1 - Math.exp(-t * 18)) / 18)) * Math.exp(-t * 9) * 1.1 + lp * Math.exp(-t * 4.5) * 0.28;
+    d[i] = Math.max(-1, Math.min(1, v)); } });
+  clips.step = mkClip(0.16, (d, sr, n) => { let lp = 0; for (let i = 0; i < n; i++) { const t = i / sr; lp += (rnd() - lp) * 0.35;
+    d[i] = Math.sin(T * (70 * t + 90 * (1 - Math.exp(-t * 40)) / 40)) * Math.exp(-t * 34) * 0.9 + lp * Math.exp(-t * 60) * 0.45; } });
+  clips.eat = mkClip(0.42, (d, sr, n) => { let lp = 0; for (let i = 0; i < n; i++) { const t = i / sr, u = t % 0.13, w = rnd(); lp += (w - lp) * 0.3; d[i] = (w - lp) * Math.exp(-u * 55) * 0.7; } });
+  clips.peck = mkClip(0.07, (d, sr, n) => { for (let i = 0; i < n; i++) { const t = i / sr; d[i] = Math.sin(T * 1500 * t) * Math.exp(-t * 110) * 0.5 + Math.sin(T * 640 * t) * Math.exp(-t * 70) * 0.35; } });
+  clips.hit = mkClip(0.35, (d, sr, n) => { let ph = 0; for (let i = 0; i < n; i++) { const t = i / sr; ph += (900 - 480 * t / 0.35) / sr * T;
+    d[i] = Math.sin(T * 110 * t) * Math.exp(-t * 30) * 0.8 + Math.sin(ph + Math.sin(t * 60 * T) * 1.5) * Math.sin(Math.min(1, t / 0.3) * Math.PI) * 0.35; } });
+}
+addEventListener('pointerdown', initAudio); addEventListener('keydown', initAudio);
+// 카메라에서 멀수록 작게, 좌우 위치에 따라 스테레오로 들린다
+function sfx(name, x, z, vol = 1) {
+  if (!actx || !clips[name]) return;
+  const dx = x - cam.position.x, dz = -z - cam.position.z, dist = Math.hypot(dx, dz);
+  const v = Math.pow(Math.max(0, 1 - dist / 26), 1.5) * vol;
+  if (v < 0.02) return;
+  const src = actx.createBufferSource(), g = actx.createGain(); src.buffer = clips[name]; g.gain.value = v;
+  src.playbackRate.value = 0.94 + Math.random() * 0.12;
+  let out = g;
+  if (actx.createStereoPanner) { const p = actx.createStereoPanner(); const r = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion); p.pan.value = dist > 0.3 ? Math.max(-1, Math.min(1, (dx * r.x + dz * r.z) / dist)) * 0.7 : 0; g.connect(p); out = p; }
+  src.connect(g); out.connect(actx.destination); src.start();
+}
+
+// 사격 연출: 총구 화염, 굵은 탄도, 불꽃 파편, 화면 흔들림
+function shotFx(from, end) {
+  beam(from, end, 0.09, 0xffb030, 0.22); beam(from, end, 0.035, 0xffffff, 0.3);
+  const d = { x: Math.sin(G.yaw), z: Math.cos(G.yaw) };
+  for (let i = 0; i < 14; i++) {
+    const sp = 2 + Math.random() * 5;
+    fx.push({ m: cube(from.x, from.y, from.z, 0.1, i % 3 ? 0xffc040 : 0xffffff), vx: d.x * sp + (Math.random() - 0.5) * 3, vy: (Math.random() - 0.3) * 3, vz: d.z * sp + (Math.random() - 0.5) * 3, life: 0.16, max: 0.16, size: 0.16, glow: true });
+  }
+  for (const f of fx) if (f.glow) f.m.material = new THREE.MeshBasicMaterial({ color: f.m.material.color });
+  puff(end.x, end.y, end.z, 0xffd060, 18, 3.2); puff(end.x, end.y, end.z, 0xb8b4ac, 10, 1.4);
+  fx.push({ m: cube(G.x + Math.cos(G.yaw) * 0.25, 1.36, G.z - Math.sin(G.yaw) * 0.25, 0.05, 0xd8b040), vx: Math.cos(G.yaw) * 2.2, vy: 2.4, vz: -Math.sin(G.yaw) * 2.2, life: 0.9, max: 0.9, size: 0.05 });   // 탄피
+  flash.position.set(from.x, from.y, -from.z); flash.intensity = 60;
+  const dist = Math.hypot(cam.position.x - from.x, cam.position.z + from.z);
+  shake = Math.max(shake, isGuard() ? 1 : Math.max(0, 0.6 - dist / 20));
+  G.recoil = 1;
+  sfx('bang', from.x, from.z, 2.2);
+}
+function flyAway(id) {
+  const b = birds.get(id);
+  if (!b) return;
+  birds.delete(id); b.fly = 0; b.v.blob.visible = false; leaving.push(b);
+  const m = mates.get(id);
+  if (m) { m.el.remove(); mates.delete(id); }
+  puff(b.x, 0.3, b.z, 0xdfe3e6, 10, 1.6);
+}
+function say(text) {
+  const d = document.createElement('div'); d.textContent = text; $('feed').append(d);
+  while ($('feed').children.length > 4) $('feed').firstChild.remove();
+  setTimeout(() => d.remove(), 4500);
+}
+
+// ------------------------------------------------------------ 화면
+function show(scr) {
+  S.scr = scr;
+  for (const id of ['home', 'create', 'find', 'lobby', 'result']) $(id).classList.toggle('on', id === scr);
+  $('hud').classList.toggle('on', scr === 'play');
+  if (scr !== 'play' && document.pointerLockElement) document.exitPointerLock();
+}
+function setErr(msg) { for (const id of ['errHome', 'errCreate', 'errFind', 'errLobby']) $(id).textContent = msg; }
+for (let i = 2; i <= 10; i++) $('inMax').add(new Option(i + '명', i, i === 10, i === 10));
+$('inName').value = localStorage.getItem('gugu-name') || '';
+$('goCreate').onclick = () => { setErr(''); show('create'); };
+$('goFind').onclick = () => { setErr(''); show('find'); };
+for (const b of document.querySelectorAll('.back')) b.onclick = () => show('home');
+for (const b of $('inTime').children) b.onclick = () => { for (const o of $('inTime').children) o.classList.toggle('on', o === b); };
+$('inRoom').oninput = () => { $('inRoom').value = $('inRoom').value.replace(/\D/g, ''); };
+$('doCreate').onclick = () => { formScr = 'create'; connect({ t: 'create', name: $('inName').value, title: $('inTitle').value, max: +$('inMax').value, map: $('inMap').value, time: +$('inTime').querySelector('.on').dataset.v }); };
+// 대기실에서 닉네임 바꾸기
+const setName = () => { const v = $('lbName').value.trim(); if (!v) return; send({ t: 'name', name: v }); localStorage.setItem('gugu-name', v); $('inName').value = v; $('lbName').blur(); };
+$('setName').onclick = setName;
+$('lbName').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') setName(); };
+$('doFind').onclick = () => { formScr = 'find'; connect({ t: 'join', name: $('inName').value, room: $('inRoom').value }); };
+$('cpCode').onclick = () => navigator.clipboard?.writeText(S.code);
+$('cpLink').onclick = () => navigator.clipboard?.writeText($('lbLink').textContent);
+$('start').onclick = () => send({ t: 'start', bots: +$('bots').value, role: $('wantRole').value });
+const linkRoom = new URLSearchParams(location.search).get('room');
+if (linkRoom) { $('inRoom').value = linkRoom.replace(/\D/g, '').slice(0, 6); show('find'); }   // 초대 링크로 들어온 경우
+
+// ------------------------------------------------------------ 네트워크
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+function connect(first) {
+  if (ws) return;
+  setErr(''); localStorage.setItem('gugu-name', $('inName').value);
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = () => send(first);
+  ws.onmessage = (e) => onMsg(JSON.parse(e.data));
+  ws.onclose = () => {
+    const was = S.myId !== 0;
+    ws = null; S.myId = 0;
+    if (was) { clearRound(); show('home'); setErr('서버 연결이 끊겼어요.'); } else show(formScr);
+  };
+}
+function onMsg(m) {
+  switch (m.t) {
+    case 'joined': S.myId = m.id; S.code = m.code; clearRound(); show('lobby'); break;
+    case 'err': setErr(m.msg); if (!S.myId) ws.close(); break;
+    case 'lobby': {
+      S.hostId = m.host; S.code = m.code; S.roundTime = m.time;
+      $('lbTitle').textContent = m.title; $('lbCode').textContent = m.code;
+      $('lbInfo').textContent = '고층 빌딩 옥상 · ' + m.time / 60 + '분 · 최대 ' + m.max + '명';
+      $('lbLink').textContent = location.origin + '/?room=' + m.code;
+      $('lbCount').textContent = '참가자 ' + m.players.length + ' / ' + m.max;
+      { const mine = m.players.find((p) => p.id === S.myId); if (mine && document.activeElement !== $('lbName')) $('lbName').value = mine.name; }
+      $('lbPlayers').innerHTML = '';
+      for (const p of m.players) {
+        const d = document.createElement('div'); d.className = 'who';
+        d.append(p.name);
+        const tag = document.createElement('i'); tag.textContent = [p.id === m.host ? '방장' : '', p.id === S.myId ? '나' : ''].filter(Boolean).join(' · ');
+        d.append(tag); $('lbPlayers').append(d);
+        if (p.id === S.myId) S.myName = p.name;
+      }
+      const host = m.host === S.myId, cur = $('bots').options.length ? +$('bots').value : (m.players.length === 1 ? 3 : 0);
+      $('hostBox').style.display = host ? '' : 'none'; $('waitHost').style.display = host ? 'none' : '';
+      $('bots').innerHTML = '';
+      for (let i = 0; i <= m.max - m.players.length; i++) $('bots').add(new Option(i + '명', i));
+      $('bots').value = Math.min(cur, m.max - m.players.length);
+      if (m.phase === 'lobby' && S.myId) { clearRound(); S.phase = 'lobby'; show('lobby'); }
+      break;
+    }
+    case 'round': {
+      clearRound();
+      Object.assign(S, { role: m.role, birdId: m.birdId, alive: m.role === 'pigeon' || m.role === 'guard', full: m.full, catches: 0, total: m.total, ammo: m.ammo, guardName: m.guardName, time: m.time, cd: Math.ceil(m.cd), phase: m.cd > 0 ? 'countdown' : 'playing' });
+      for (const [id, x, z, h, v] of m.birds) addBird(id, x, z, h, v);
+      for (const [id, x, z] of m.crumbs) addCrumb(id, x, z);
+      for (const [id, name] of m.mates) {          // 같은 편 비둘기 이름표
+        if (!birds.has(id)) continue;
+        const el = document.createElement('div'); el.className = 'tag'; el.textContent = name; $('tags').append(el);
+        mates.set(id, { name, el });
+      }
+      Object.assign(G, { x: m.hu[0], z: m.hu[1], yaw: m.hu[2], pitch: m.hu[3], tx: m.hu[0], tz: m.hu[1], tyaw: m.hu[2], tpitch: m.hu[3], speed: 0, recoil: 0, v: makeGuardView() });
+      if (m.you) { Object.assign(me, { x: m.you.x, z: m.you.z, h: m.you.h, peckT: 0, hopT: -1, hopCd: 0 }); yaw = me.h; pitch = -0.3; }
+      if (isGuard()) { yaw = G.yaw; pitch = -0.1; me.shotCd = 0; }
+      $('feed').innerHTML = '';
+      $('role').textContent = S.role === 'pigeon' ? '비둘기' : isGuard() ? '경비' : '관전 중';
+      $('keys').innerHTML = isGuard() ? '<kbd>WASD</kbd> 이동 <kbd>Shift</kbd> 달리기<br><kbd>클릭</kbd> 사격 <kbd>V</kbd> 시점 전환' : '<kbd>WASD</kbd> 걷기 <kbd>Shift</kbd> 빨리 걷기<br><kbd>E</kbd> 쪼기 <kbd>Space</kbd> 푸드덕 <kbd>Q</kbd> 구구';
+      $('cross').style.display = isGuard() ? 'block' : 'none';
+      show('play');
+      say(S.role === 'pigeon' ? '경비 ' + S.guardName + ' 님에게 들키지 마세요' : isGuard() ? '사람이 조종하는 비둘기를 찾아 쏘세요' : '진행 중인 판을 구경합니다');
+      break;
+    }
+    case 'me': S.full = m.full; S.catches = m.catches; break;
+    case 's': onSnap(m); break;
+    case 'end': onEnd(m); break;
+  }
+}
+function onSnap(m) {
+  S.time = m.time; S.left = m.left; S.cd = m.cd; S.ammo = m.ammo; S.phase = m.cd > 0 ? 'countdown' : 'playing';
+  [G.tx, G.tz, G.tyaw, G.tpitch] = m.hu;
+  for (const e of m.ev) onEvent(e);
+  const seen = new Set();
+  for (const [id, x, z, h, fl] of m.b) {
+    seen.add(id);
+    const b = birds.get(id);
+    if (!b) continue;
+    b.px = b.x; b.pz = b.z; b.ph = b.h; b.tx = x; b.tz = z; b.th = h; b.t = 0;
+    b.peck = (fl & 1) !== 0; b.starve = (fl & 2) !== 0;
+  }
+  for (const id of [...birds.keys()]) if (!seen.has(id)) flyAway(id);
+}
+function out(text) { S.alive = false; if (document.pointerLockElement) document.exitPointerLock(); $('role').textContent = '관전 중'; say(text); }
+function onEvent(e) {
+  switch (e.e) {
+    case 'ca': for (const [id, x, z] of e.c) addCrumb(id, x, z); break;
+    case 'cd': { const c = crumbs.get(e.id); if (c) { sfx('eat', c.position.x, -c.position.z, 0.9); scene.remove(c); crumbs.delete(e.id); } break; }
+    case 'hop': { const b = birds.get(e.id); if (b && e.id !== S.birdId) { b.hop = 0; sfx('flap', b.x, b.z, 0.6); } break; }
+    case 'coo': { const b = birds.get(e.id); if (b) sfx('coo', b.x, b.z); break; }
+    case 'go': say('시작!'); break;
+    case 'starve': if (e.id === S.birdId && isBird()) say('배가 비어서 몸이 길어졌어요. 식빵을 먹으세요'); break;
+    case 'shot': {
+      const end = { x: e.p[0], y: e.p[1], z: e.p[2] };
+      const f = { x: G.x + Math.sin(G.yaw) * 1.0, y: 1.36, z: G.z + Math.cos(G.yaw) * 1.0 };
+      shotFx(f, end);
+      if (!e.hit) { if (isGuard()) say('빗나갔어요'); break; }
+      sfx('hit', end.x, end.z, 1.2);
+      if (e.hit === S.birdId && isBird()) out('경비에게 잡혔어요');
+      else if (e.name) say(isGuard() ? e.name + ' 님 검거!' : e.name + ' 님이 잡혔어요');
+      else say(isGuard() ? '진짜 비둘기였어요' : '경비가 엉뚱한 비둘기를 쐈어요');
+      flyAway(e.hit);
+      break;
+    }
+    case 'away':
+      if (!(e.id === S.birdId && isBird())) say(e.name + ' 님이 나갔어요');
+      flyAway(e.id);
+      break;
+  }
+}
+function onEnd(m) {
+  S.phase = 'result';
+  const won = m.winners.includes(S.myName) && (S.role === 'pigeon' || isGuard());
+  $('resTitle').textContent = (m.side === 'pigeon' ? '비둘기 승리' : '경비 승리') + (won ? ' 🎉' : '');
+  $('resWhy').textContent = { time: '비둘기가 끝까지 버텼어요.', ammo: '경비의 총알이 떨어졌어요.', none: '경비가 비둘기를 전부 잡았어요.' }[m.why] || '남은 사람이 없어서 끝났어요.';
+  $('resList').innerHTML = '';
+  const st = (r) => (r.status === 'guard' ? '경비 · ' + r.catches + '명 검거' : r.status === 'alive' ? '비둘기 · 생존' : r.status === 'shot' ? '비둘기 · 잡힘' : '비둘기 · 나감');
+  for (const r of m.reveal) {
+    const d = document.createElement('div'); d.className = 'who'; d.append(r.name);
+    const i = document.createElement('i'); i.textContent = st(r); d.append(i); $('resList').append(d);
+  }
+  show('result');
+}
+
+// ------------------------------------------------------------ 입력
+const sendPos = () => send({ t: 'pos', x: +me.x.toFixed(3), z: +me.z.toFixed(3), h: +me.h.toFixed(3) });
+const sendHpos = () => send({ t: 'hpos', x: +G.x.toFixed(3), z: +G.z.toFixed(3), yaw: +yaw.toFixed(3), pitch: +pitch.toFixed(3) });
+function doPeck() { if (me.peckT > 0 || me.hopT >= 0) return; me.peckT = BIRD.peckTime; send({ t: 'peck' }); sfx('peck', me.x, me.z, 0.7); }
+function doHop() { if (me.hopT >= 0 || me.hopCd > 0) return; me.hopT = 0; me.hopCd = 1; me.peckT = 0; send({ t: 'hop' }); sfx('flap', me.x, me.z, 0.6); }
+function doCoo() { if (me.cooCd > 0) return; me.cooCd = 1.6; send({ t: 'coo' }); }
+const camFwd = () => ({ x: Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.cos(yaw) * Math.cos(pitch) });
+function guardCam() {
+  const f = camFwd();
+  if (fpv) return { x: G.x + f.x * 0.12, y: HUNTER.eye + 0.06, z: G.z + f.z * 0.12 };
+  return { x: G.x + Math.cos(yaw) * 0.5 - f.x * 2.3, y: Math.max(0.3, 1.62 - f.y * 2.3), z: G.z - Math.sin(yaw) * 0.5 - f.z * 2.3 };
+}
+function guardShoot() {
+  if (S.phase !== 'playing' || me.shotCd > 0 || S.ammo <= 0) return;
+  me.shotCd = 0.75;
+  // 화면 가운데가 가리키는 지점을 구한 뒤, 경비의 눈에서 그쪽으로 쏜다
+  const o = guardCam(), d = camFwd(), eye = { x: G.x, y: HUNTER.eye, z: G.z };
+  const skip = (eye.x - o.x) * d.x + (eye.y - o.y) * d.y + (eye.z - o.z) * d.z;
+  let best = Math.min(80, skip + rayWorld({ x: o.x + d.x * skip, y: o.y + d.y * skip, z: o.z + d.z * skip }, d));
+  for (const b of birds.values()) { const t = raySphere(o, d, b.x, BIRD.hitY, b.z, BIRD.hitR); if (t >= skip && t < best) best = t; }
+  const v = { x: o.x + d.x * best - eye.x, y: o.y + d.y * best - eye.y, z: o.z + d.z * best - eye.z }, len = Math.hypot(v.x, v.y, v.z);
+  sendHpos(); send({ t: 'shoot', dx: v.x / len, dy: v.y / len, dz: v.z / len });
+}
+addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || S.scr !== 'play') return;
+  keys.add(e.code);
+  if (!e.repeat && e.code === 'KeyV' && isGuard()) fpv = !fpv;      // 경비: 1인칭 / 3인칭 전환
+  if (e.repeat || !isBird()) return;
+  if (e.code === 'KeyE') doPeck();
+  if (e.code === 'KeyQ') doCoo();
+  if (e.code === 'Space') { e.preventDefault(); doHop(); }
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+$('c').addEventListener('mousedown', () => {
+  if (S.scr !== 'play' || !(isBird() || isGuard())) return;
+  if (document.pointerLockElement !== $('c')) { const r = $('c').requestPointerLock(); if (r && r.catch) r.catch(() => {}); return; }
+  if (isGuard()) guardShoot();
+});
+addEventListener('mousemove', (e) => {
+  if (document.pointerLockElement !== $('c')) return;
+  yaw += e.movementX * 0.003;
+  pitch = THREE.MathUtils.clamp(pitch - e.movementY * 0.003, isGuard() ? -1.1 : -1.2, isGuard() ? 0.6 : 0.15);
+});
+const axis = () => ({ ix: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0), iz: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0), run: keys.has('ShiftLeft') || keys.has('ShiftRight') });
+
+function stepMe(dt) {
+  me.hopCd -= dt; me.cooCd -= dt;
+  if (me.peckT > 0) me.peckT -= dt;
+  let sp = 0;
+  if (me.hopT >= 0) { sp = BIRD.hopSpeed; me.hopT += dt; if (me.hopT >= BIRD.hopTime) me.hopT = -1; }
+  else if (me.peckT <= 0) {
+    const { ix, iz, run } = axis();
+    if (ix || iz) {
+      const sx = Math.sin(yaw), sz = Math.cos(yaw);
+      const d = angDiff(Math.atan2(sx * iz + sz * ix, sz * iz - sx * ix), me.h), mt = BIRD.turn * dt;
+      me.h += Math.abs(d) < mt ? d : Math.sign(d) * mt;
+      sp = run ? BIRD.run : BIRD.walk;
+    }
+  }
+  if (sp > 0) { me.x += Math.sin(me.h) * sp * dt; me.z += Math.cos(me.h) * sp * dt; collide(me, BIRD.r); }
+  const b = birds.get(S.birdId);
+  if (b) Object.assign(b, { x: me.x, z: me.z, h: me.h, speed: sp, peck: me.peckT > 0, hop: me.hopT });
+  sendAcc += dt;
+  if (sendAcc >= SNAP) { sendAcc = 0; sendPos(); }
+}
+function stepGuard(dt) {
+  me.shotCd -= dt;
+  const { ix, iz, run } = axis();
+  G.speed = 0;
+  if ((ix || iz) && S.phase === 'playing') {
+    const sx = Math.sin(yaw), sz = Math.cos(yaw), l = Math.hypot(ix, iz);
+    G.speed = run ? HUNTER.speed : HUNTER.speed * 0.6;
+    G.x += (sx * iz + sz * ix) / l * G.speed * dt; G.z += (sz * iz - sx * ix) / l * G.speed * dt;
+    collide(G, HUNTER.r);
+  }
+  G.yaw = yaw; G.pitch = pitch;
+  sendAcc += dt;
+  if (sendAcc >= SNAP) { sendAcc = 0; sendHpos(); }
+}
+
+// ------------------------------------------------------------ 프레임
+function animate(b, dt, time) {
+  const k = (v, t, r) => v + (t - v) * Math.min(1, dt * r);
+  b.phase += b.speed * dt * 13;
+  b.peckA = k(b.peckA, b.peck ? 1 : 0, 14);
+  b.starveA = k(b.starveA, b.starve && b.fly < 0 ? 1 : 0, 5);
+  poseBird(b, time);
+}
+const tmp = new THREE.Vector3();
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000), time = now / 1000;
+  last = now;
+  if (!A.ready) { renderer.render(scene, cam); return; }
+  const play = S.scr === 'play', sim = play && (S.phase === 'countdown' || S.phase === 'playing');
+  const bird = play && isBird(), guard = play && isGuard();
+  if (sim && bird) stepMe(dt);
+  if (sim && guard) stepGuard(dt);
+  for (const b of birds.values()) {
+    if (!(bird && b.id === S.birdId)) {
+      b.t = Math.min(1, b.t + dt / SNAP);
+      b.x = b.px + (b.tx - b.px) * b.t; b.z = b.pz + (b.tz - b.pz) * b.t; b.h = b.ph + angDiff(b.th, b.ph) * b.t;
+      const sp = Math.hypot(b.tx - b.px, b.tz - b.pz) / SNAP;
+      b.speed += ((S.phase === 'result' ? 0 : sp) - b.speed) * Math.min(1, dt * 12);
+      if (b.hop >= 0) { b.hop += dt; if (b.hop >= BIRD.hopTime) b.hop = -1; }
+    }
+    animate(b, dt, time);
+  }
+  for (let i = leaving.length - 1; i >= 0; i--) {
+    const b = leaving[i];
+    b.fly += dt; b.y += (2 + b.fly * 5) * dt; b.x += Math.sin(b.h) * 5 * dt; b.z += Math.cos(b.h) * 5 * dt;
+    b.speed = 0; b.peck = false; b.hop = -1;
+    animate(b, dt, time);
+    if (b.fly > 3.5) { scene.remove(b.v.root); leaving.splice(i, 1); }
+  }
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const f = fx[i], k = Math.max(0, (f.life -= dt) / f.max);
+    if (f.beam) f.m.scale.set(f.w * k, f.w * k, f.beam);
+    else { f.vy -= 5 * dt; f.m.position.x += f.vx * dt; f.m.position.y += f.vy * dt; f.m.position.z -= f.vz * dt; f.m.scale.setScalar(f.size * k); }
+    if (f.life <= 0) { scene.remove(f.m); fx.splice(i, 1); }
+  }
+  if (G.v) {
+    if (!guard) {
+      const k = Math.min(1, dt * 12), ox = G.x, oz = G.z;
+      G.x += (G.tx - G.x) * k; G.z += (G.tz - G.z) * k; G.yaw += angDiff(G.tyaw, G.yaw) * k; G.pitch += (G.tpitch - G.pitch) * k;
+      G.speed += ((S.phase === 'result' ? 0 : Math.hypot(G.x - ox, G.z - oz) / Math.max(dt, 1e-4)) - G.speed) * Math.min(1, dt * 10);
+    }
+    G.recoil = Math.max(0, G.recoil - dt * 7);
+    const oph = G.phase; G.phase += G.speed * dt * 3.2;
+    if (G.speed > 0.6 && Math.floor(G.phase / Math.PI) !== Math.floor(oph / Math.PI)) sfx('step', G.x, G.z, G.speed > 3 ? 1 : 0.7);   // 경비 발소리
+    poseGuard();
+  }
+  // 카메라
+  if (bird) {
+    const dist = 2.4, cp = Math.cos(pitch);
+    cam.position.lerp(tmp.set(me.x - Math.sin(yaw) * dist * cp, Math.max(0.25, 0.5 - Math.sin(pitch) * dist), -(me.z - Math.cos(yaw) * dist * cp)), Math.min(1, dt * 18));
+    cam.lookAt(me.x, 0.42, -me.z);
+  } else if (guard) {
+    const p = guardCam(), f = camFwd();
+    cam.position.set(p.x, p.y, -p.z);
+    cam.lookAt(p.x + f.x, p.y + f.y + shake * 0.05, -(p.z + f.z));
+  } else {
+    const a = time * 0.07, rad = play ? 30 : 36;
+    cam.position.set(Math.sin(a) * rad, S.scr === 'result' ? 20 : 17, -Math.cos(a) * rad);
+    cam.lookAt(0, 0, 0);
+  }
+  // 사격 반동: 화면이 튀고 흔들린다
+  shake = Math.max(0, shake - dt * 4.5); flash.intensity = Math.max(0, flash.intensity - dt * 700);
+  if (shake > 0) { cam.position.x += (Math.random() - 0.5) * 0.09 * shake; cam.position.y += (Math.random() - 0.5) * 0.09 * shake; cam.rotation.z += (Math.random() - 0.5) * 0.03 * shake; }
+  cam.fov = 58 + shake * 5; cam.updateProjectionMatrix();
+  cam.updateMatrixWorld();
+  // 같은 편 이름표
+  for (const [id, m] of mates) {
+    const b = birds.get(id);
+    if (!b || !play) { m.el.style.display = 'none'; continue; }
+    tmp.set(b.x, 0.62 + 0.55 * b.starveA, -b.z).project(cam);
+    const on = tmp.z < 1 && Math.abs(tmp.x) < 1.1 && Math.abs(tmp.y) < 1.1;
+    m.el.style.display = on ? '' : 'none';
+    if (on) { m.el.style.left = (tmp.x * 0.5 + 0.5) * innerWidth + 'px'; m.el.style.top = (-tmp.y * 0.5 + 0.5) * innerHeight + 'px'; }
+  }
+  // HUD
+  if (play) {
+    const t = Math.max(0, S.time | 0);
+    $('timer').textContent = ((t / 60) | 0) + ':' + String(t % 60).padStart(2, '0');
+    $('left').textContent = '남은 비둘기 ' + S.left + ' / ' + S.total;
+    $('cd').textContent = S.phase === 'countdown' && S.cd > 0 ? S.cd : '';
+    $('hint').style.display = (bird || guard) && document.pointerLockElement !== $('c') ? '' : 'none';
+    $('status').style.display = bird || guard ? '' : 'none'; $('keys').style.display = bird || guard ? '' : 'none';
+    $('bar').style.display = bird ? '' : 'none';
+    if (bird) {
+      $('statusText').textContent = S.full <= 0 ? '몸이 길어졌어요! 식빵을 먹으세요' : S.full < 28 ? '배고파요. 식빵을 찾으세요' : '배고픔';
+      $('bar').firstChild.style.width = Math.max(0, Math.min(100, S.full)) + '%';
+      $('bar').firstChild.style.background = S.full < 28 ? 'var(--red)' : 'var(--accent)';
+    } else if (guard) $('statusText').textContent = '총알 ' + S.ammo + '발 · 검거 ' + S.catches + '명';
+  }
+  renderer.render(scene, cam);
+}
+requestAnimationFrame(frame);
+loadAssets().catch((e) => { console.error(e); $('loading').textContent = '에셋을 불러오지 못했어요: ' + e.message; });
+window.__gugu = { S, G, me, birds, crumbs, mates, guardShoot };   // 점검용

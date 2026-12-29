@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>누구구구 (웹 테스트판)</title>
+<style>
+  :root { --bg:rgba(17,19,24,.82); --line:rgba(255,255,255,.1); --text:#f4f5f7; --sub:#a4a9b3; --accent:#c8f03c; --accent-ink:#151a05; --red:#ff6b57; --field:rgba(255,255,255,.07); }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#9fb6c8; color:var(--text);
+    font-family:Pretendard,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif; -webkit-font-smoothing:antialiased; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  .screen { position:fixed; inset:0; display:none; align-items:center; justify-content:center; padding:20px; }
+  .screen.on { display:flex; }
+  .card { background:var(--bg); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); border:1px solid var(--line); border-radius:20px;
+    box-shadow:0 24px 60px rgba(0,0,0,.35); padding:28px; width:min(420px,100%); max-height:100%; overflow:auto; }
+  .card.wide { width:min(820px,100%); display:grid; grid-template-columns:320px 1fr; gap:32px; }
+  h1 { margin:0 0 6px; font-size:34px; font-weight:800; letter-spacing:-.02em; } h1 span { color:var(--accent); }
+  h2 { margin:18px 0 4px; font-size:15px; font-weight:700; }
+  p { margin:0 0 6px; font-size:14px; line-height:1.55; color:var(--sub); }
+  label { display:block; font-size:12px; font-weight:600; color:var(--sub); margin:16px 0 6px; }
+  input, select { width:100%; height:44px; font:inherit; font-size:16px; padding:0 14px; border:1px solid var(--line); border-radius:12px; background:var(--field); color:var(--text); outline:none; }
+  input:focus, select:focus { border-color:var(--accent); }
+  select option { color:#111; }
+  #inRoom { height:64px; font-size:30px; font-weight:800; text-align:center; letter-spacing:8px; }
+  button { height:48px; font:inherit; font-size:16px; font-weight:700; border:0; border-radius:12px; background:var(--accent); color:var(--accent-ink); cursor:pointer; padding:0 16px; width:100%; margin-top:12px; transition:filter .12s, transform .12s; }
+  button:hover { filter:brightness(1.07); } button:active { transform:scale(.98); }
+  button.ghost { background:var(--field); color:var(--text); border:1px solid var(--line); } button:disabled { opacity:.4; cursor:default; }
+  .seg { display:flex; gap:6px; } .seg button { margin:0; height:44px; background:var(--field); color:var(--text); border:1px solid var(--line); }
+  .seg button.on { background:var(--accent); color:var(--accent-ink); border-color:transparent; }
+  .row { display:flex; gap:8px; align-items:center; } .row > * { flex:1; }
+  .err { color:var(--red); font-size:13px; min-height:18px; margin-top:10px; }
+  .code { font-size:40px; font-weight:800; letter-spacing:4px; color:var(--accent); }
+  .small { font-size:13px; word-break:break-all; color:var(--sub); }
+  .who { display:flex; justify-content:space-between; padding:9px 12px; background:var(--field); border-radius:10px; margin-bottom:6px; font-size:14px; }
+  .who i { font-style:normal; color:var(--accent); font-size:12px; }
+  .rule { padding:14px 16px; background:var(--field); border-radius:14px; margin-bottom:10px; } .rule h2 { margin-top:0; }
+  .rule p:last-child { margin-bottom:0; }
+  kbd { font:inherit; font-size:12px; padding:2px 7px; border-radius:6px; background:rgba(255,255,255,.12); color:var(--text); }
+  #hud { position:fixed; inset:0; display:none; pointer-events:none; }
+  #hud.on { display:block; }
+  .box { position:absolute; background:var(--bg); backdrop-filter:blur(12px); border:1px solid var(--line); border-radius:14px; color:var(--text); font-weight:700; padding:10px 16px; font-size:15px; }
+  #role { left:16px; top:16px; } #left { right:16px; top:16px; } #timer { left:50%; top:16px; transform:translateX(-50%); font-size:22px; font-variant-numeric:tabular-nums; }
+  #feed { position:absolute; top:76px; left:50%; transform:translateX(-50%); display:flex; flex-direction:column; gap:8px; align-items:center; }
+  #feed div { background:var(--accent); color:var(--accent-ink); font-weight:700; padding:8px 16px; border-radius:999px; font-size:14px; }
+  #status { left:50%; bottom:16px; transform:translateX(-50%); width:360px; text-align:center; }
+  #bar { height:8px; border-radius:99px; background:rgba(255,255,255,.14); margin-top:10px; overflow:hidden; } #bar i { display:block; height:100%; border-radius:99px; background:var(--accent); }
+  #keys { left:16px; bottom:16px; font-size:13px; font-weight:500; line-height:1.9; color:var(--sub); }
+  #cd { position:absolute; left:0; right:0; top:30%; text-align:center; font-size:128px; font-weight:800; color:#fff; text-shadow:0 6px 30px rgba(0,0,0,.45); }
+  #cross { position:absolute; left:50%; top:50%; width:22px; height:22px; margin:-11px; display:none;
+    background:linear-gradient(#fff,#fff) center/2px 100% no-repeat, linear-gradient(#fff,#fff) center/100% 2px no-repeat; mix-blend-mode:difference; }
+  #hint { left:50%; top:62%; transform:translateX(-50%); }
+  .tag { position:absolute; transform:translate(-50%,-100%); background:var(--accent); color:var(--accent-ink); font-size:12px; font-weight:800; padding:3px 9px; border-radius:99px; white-space:nowrap; }
+  #result { align-items:flex-end; pointer-events:none; }
+  #loading { position:fixed; right:16px; bottom:16px; background:var(--bg); border-radius:99px; color:var(--sub); padding:6px 14px; font-size:12px; }
+  @media (max-width:760px) { .card.wide { grid-template-columns:1fr; } }
+</style>
+<script type="importmap">{ "imports": { "three": "/three/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="screen on" id="home"><div class="card">
+  <h1>누구<span>구구</span></h1>
+  <p>비둘기 떼에 숨어 경비를 따돌리세요.</p>
+  <label>이름</label><input id="inName" maxlength="12" placeholder="이름을 입력하세요">
+  <button id="goCreate">방 만들기</button>
+  <button id="goFind" class="ghost">방 찾기</button>
+  <div class="err" id="errHome"></div>
+  <p class="small">웹 테스트판 · 키보드와 마우스로만 조작합니다.</p>
+</div></div>
+
+<div class="screen" id="create"><div class="card">
+  <h1>방 만들기</h1>
+  <label>방 제목</label><input id="inTitle" maxlength="20" placeholder="예: 점심 내기 한 판">
+  <label>인원</label><select id="inMax"></select>
+  <label>제한시간</label>
+  <div class="seg" id="inTime"><button data-v="60">1분</button><button data-v="180" class="on">3분</button><button data-v="300">5분</button></div>
+  <label>맵</label><select id="inMap"><option value="rooftop">고층 빌딩 옥상</option></select>
+  <div class="row" style="margin-top:8px"><button class="ghost back">뒤로</button><button id="doCreate">만들기</button></div>
+  <div class="err" id="errCreate"></div>
+</div></div>
+
+<div class="screen" id="find"><div class="card">
+  <h1>방 찾기</h1>
+  <p>친구에게 받은 입장번호 6자리를 입력하세요.</p>
+  <label>입장번호</label><input id="inRoom" maxlength="6" inputmode="numeric" placeholder="000000">
+  <div class="row" style="margin-top:8px"><button class="ghost back">뒤로</button><button id="doFind">들어가기</button></div>
+  <div class="err" id="errFind"></div>
+</div></div>
+
+<div class="screen" id="lobby"><div class="card wide">
+  <div>
+    <h1 id="lbTitle" style="font-size:24px"></h1>
+    <p id="lbInfo"></p>
+    <label>입장번호</label><div class="code" id="lbCode"></div>
+    <label>초대 링크</label><div class="small" id="lbLink"></div>
+    <div class="row"><button class="ghost" id="cpCode">번호 복사</button><button class="ghost" id="cpLink">링크 복사</button></div>
+    <label>내 닉네임</label>
+    <div class="row"><input id="lbName" maxlength="12" placeholder="닉네임"><button class="ghost" id="setName" style="flex:0 0 96px">변경</button></div>
+    <label id="lbCount"></label><div id="lbPlayers"></div>
+    <div id="hostBox">
+      <div class="row">
+        <div><label>봇</label><select id="bots"></select></div>
+        <div><label>내 역할</label><select id="wantRole"><option value="random">아무거나</option><option value="guard">경비</option><option value="pigeon">비둘기</option></select></div>
+      </div>
+      <button id="start">시작</button>
+    </div>
+    <p id="waitHost" style="margin-top:16px">방장이 시작하면 바로 들어갑니다.</p>
+    <div class="err" id="errLobby"></div>
+  </div>
+  <div>
+    <div class="rule"><h2>비둘기</h2><p>진짜 비둘기 틈에 숨어서 제한시간을 버티면 이깁니다. 같은 편은 머리 위 이름표로 알아볼 수 있어요.</p>
+      <p><kbd>WASD</kbd> 걷기 <kbd>Shift</kbd> 빨리 걷기 <kbd>E</kbd> 쪼기 <kbd>Space</kbd> 푸드덕 <kbd>Q</kbd> 구구</p></div>
+    <div class="rule"><h2>경비</h2><p>제한시간 안에 사람 비둘기를 전부 잡아야 이깁니다. 총알은 비둘기 수보다 3발 많으니 아껴 쓰세요.</p>
+      <p><kbd>WASD</kbd> 이동 <kbd>Shift</kbd> 달리기 <kbd>클릭</kbd> 사격 <kbd>V</kbd> 1인칭 전환</p></div>
+    <div class="rule"><h2>배고픔</h2><p>배가 비면 몸이 길어지고 사람처럼 걸어서 금방 들킵니다. 식빵은 여기저기 생기니 틈틈이 쪼아 먹으세요.</p></div>
+  </div>
+</div></div>
+
+<div id="hud">
+  <div class="box" id="role"></div><div class="box" id="timer"></div><div class="box" id="left"></div>
+  <div id="tags"></div><div id="feed"></div><div id="cd"></div><div id="cross"></div>
+  <div class="box" id="hint">화면을 클릭하면 조작할 수 있어요</div>
+  <div class="box" id="status"><span id="statusText"></span><div id="bar"><i></i></div></div>
+  <div class="box" id="keys"></div>
+</div>
+<div class="screen" id="result"><div class="card"><h1 id="resTitle" style="font-size:28px"></h1><p id="resWhy"></p><div id="resList" style="margin-top:14px"></div></div></div>
+<div id="loading">맵을 불러오는 중</div>
+<script type="module" src="/game.js"></script>
+</body>
+</html>
