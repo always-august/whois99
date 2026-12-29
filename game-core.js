@@ -13,6 +13,8 @@ const COUNTDOWN = 6;
 const LIVES = 3;            // 진짜 비둘기를 잘못 덮칠 수 있는 횟수
 const HUNGER_SECONDS = (typeof process !== 'undefined' && +process.env.HUNGER_SECONDS) || 75;   // 배가 가득 찬 상태에서 바닥까지 걸리는 시간  // 가득 찬 배가 비는 데 걸리는 시간
 const EAT_GAIN = 20;
+const AMMO_PER_PIGEON = 3;    // 경비의 총알 수 = 플레이어 비둘기 수 × 3
+const HITS_TO_CATCH = 2;     // 사람 비둘기가 잡히기까지 맞아야 하는 횟수
 const START_FULL = 70;
 const MAX_CRUMBS = 42;
 
@@ -90,6 +92,7 @@ function startRound(room, nBots = 0, want = 'random') {
     room.players.set(p.id, p);
   }
   const ps = [...room.players.values()];
+  for (const p of ps) { p.specSent = null; p.hits = 0; }
   if (ps.length < 2) { removeBots(room); return; }
   room.birds = new Map();
   room.crumbs = new Map();
@@ -119,7 +122,7 @@ function startRound(room, nBots = 0, want = 'random') {
   };
   Object.assign(guard, { role: 'guard', alive: true, status: 'guard', by: '', full: 100, lives: 0, catches: 0, lastShot: 0, birdId: 0 });
   room.hu = { x: -1, z: -6.6, yaw: 0, pitch: 0 };
-  room.ammo = pigeons.length + 3;
+  room.ammo = pigeons.length * AMMO_PER_PIGEON;
   room.hb = guard.bot ? { shotT: Math.min(rand(9, 14), room.roundTime * 0.15), gap: (room.roundTime * 0.75) / (pigeons.length + 3), target: 0, aim: 0, chase: 0, tx: 0, tz: 0, wt: 0 } : null;
   for (const p of pigeons) {
     Object.assign(p, { role: 'pigeon', alive: true, status: 'alive', by: '', full: START_FULL, lives: LIVES, catches: 0, lastHop: 0, lastCoo: 0, lastAtk: 0, susp: 0.12, still: 0 });
@@ -269,7 +272,12 @@ function fireShot(room, guard, d) {
   if (hit) {
     ev.hit = hit.id;
     const victim = hit.pid && room.players.get(hit.pid);
-    if (victim) { eliminate(room, victim, 'shot', guard.name); ev.name = victim.name; guard.catches++; }
+    if (victim) {
+      ev.name = victim.name;
+      victim.hits = (victim.hits || 0) + 1;
+      if (victim.hits < HITS_TO_CATCH) ev.hurt = 1;      // 사람 비둘기는 한 발은 버틴다
+      else { eliminate(room, victim, 'shot', guard.name); guard.catches++; }
+    }
     else room.birds.delete(hit.id);
   }
   room.events.push(ev);
@@ -471,9 +479,12 @@ function tick(room) {
     ev: room.events,
   });
   room.events = [];
+  // 관전자에게는 시점을 고를 수 있게 남아 있는 플레이어 명단을 보낸다 (바뀔 때만)
+  const spec = JSON.stringify({ t: 'spec', list: [...room.players.values()].filter((q) => q.role === 'guard' || (q.role === 'pigeon' && q.alive)).map((q) => [q.name, q.role === 'guard' ? 0 : q.birdId]) });
   for (const p of room.players.values()) {
     if (p.ws.readyState !== 1) continue;
     p.ws.send(snap);
+    if (!(p.role === 'guard' || (p.role === 'pigeon' && p.alive)) && p.specSent !== spec) { p.specSent = spec; p.ws.send(spec); }
     if ((p.role === 'pigeon' && p.alive) || p.role === 'guard') p.ws.send(JSON.stringify({ t: 'me', full: Math.round(p.full), lives: p.lives, catches: p.catches }));
   }
   if (room.pendingEnd) { const why = room.pendingEnd; room.pendingEnd = null; endRound(room, why); }

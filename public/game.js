@@ -343,7 +343,7 @@ function onMsg(m) {
       break;
     }
     case 'round': {
-      clearRound();
+      clearRound(); spec.list = []; spec.i = 0;
       Object.assign(S, { role: m.role, birdId: m.birdId, alive: m.role === 'pigeon' || m.role === 'guard', full: m.full, catches: 0, total: m.total, ammo: m.ammo, guardName: m.guardName, time: m.time, cd: Math.ceil(m.cd), phase: m.cd > 0 ? 'countdown' : 'playing' });
       for (const [id, x, z, h, v] of m.birds) addBird(id, x, z, h, v);
       for (const [id, x, z] of m.crumbs) addCrumb(id, x, z);
@@ -364,6 +364,7 @@ function onMsg(m) {
       break;
     }
     case 'me': S.full = m.full; S.catches = m.catches; break;
+    case 'spec': spec.list = m.list; if (spec.i >= spec.list.length) spec.i = 0; break;
     case 's': onSnap(m); break;
     case 'end': onEnd(m); break;
   }
@@ -397,6 +398,11 @@ function onEvent(e) {
       shotFx(f, end);
       if (!e.hit) { if (isGuard()) say('빗나갔어요'); break; }
       sfx('hit', end.x, end.z, 1.2);
+      if (e.hurt) {      // 사람 비둘기는 한 발은 버틴다
+        puff(end.x, end.y, end.z, 0xd8d8de, 14, 2.2);
+        say(e.hit === S.birdId && isBird() ? '총에 맞았어요! 한 번 더 맞으면 잡혀요' : isGuard() ? '명중! 한 발 더 맞혀야 잡혀요' : e.name + ' 님이 총에 맞았어요');
+        break;
+      }
       if (e.hit === S.birdId && isBird()) out('경비에게 잡혔어요');
       else if (e.name) say(isGuard() ? e.name + ' 님 검거!' : e.name + ' 님이 잡혔어요');
       else say(isGuard() ? '진짜 비둘기였어요' : '경비가 엉뚱한 비둘기를 쐈어요');
@@ -431,6 +437,10 @@ function moved(v) { const ch = v.length !== lastSent.length || v.some((x, i) => 
 function doPeck() { if (me.peckT > 0 || me.hopT >= 0) return; me.peckT = BIRD.peckTime; sendPos(); send({ t: 'peck' }); sfx('peck', me.x, me.z, 0.7); }
 function doHop() { if (me.hopT >= 0 || me.hopCd > 0) return; me.hopT = 0; me.hopCd = 1; me.peckT = 0; send({ t: 'hop' }); sfx('flap', me.x, me.z, 0.6); }
 function doCoo() { if (me.cooCd > 0) return; me.cooCd = 1.6; send({ t: 'coo' }); }
+// 관전: 남아 있는 플레이어 명단과 지금 보고 있는 사람
+const spec = { list: [], i: 0 };
+const watching = () => S.scr === 'play' && !isBird() && !isGuard() && spec.list.length > 0;
+function specNext(d) { if (spec.list.length) spec.i = (spec.i + d + spec.list.length) % spec.list.length; }
 const camFwd = () => ({ x: Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.cos(yaw) * Math.cos(pitch) });
 function guardCam() {
   const f = camFwd();
@@ -451,6 +461,8 @@ function guardShoot() {
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || S.scr !== 'play') return;
   keys.add(e.code);
+  if (!e.repeat && watching() && (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Space')) specNext(1);
+  if (!e.repeat && watching() && (e.code === 'ArrowLeft' || e.code === 'KeyA')) specNext(-1);
   if (!e.repeat && e.code === 'KeyV' && isGuard()) fpv = !fpv;      // 경비: 1인칭 / 3인칭 전환
   if (e.repeat || !isBird()) return;
   if (e.code === 'KeyE') doPeck();
@@ -459,14 +471,16 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 $('c').addEventListener('mousedown', () => {
+  if (watching()) { specNext(1); return; }
   if (S.scr !== 'play' || !(isBird() || isGuard())) return;
   if (document.pointerLockElement !== $('c')) { const r = $('c').requestPointerLock(); if (r && r.catch) r.catch(() => {}); return; }
   if (isGuard()) guardShoot();
 });
 addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement !== $('c')) return;
+  // 마우스 잠금이 안 되는 환경에서도 마우스만 움직이면 시점이 돈다
+  if (S.scr !== 'play' || (document.pointerLockElement !== $('c') && e.target !== $('c'))) return;
   yaw += e.movementX * 0.003;
-  pitch = THREE.MathUtils.clamp(pitch - e.movementY * 0.003, isGuard() ? -1.1 : -1.2, isGuard() ? 0.6 : 0.15);
+  pitch = THREE.MathUtils.clamp(pitch - e.movementY * 0.003, isGuard() ? -1.1 : -1.35, isGuard() ? 0.6 : 1.0);
 });
 const axis = () => ({ ix: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0), iz: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0), run: keys.has('ShiftLeft') || keys.has('ShiftRight') });
 
@@ -503,6 +517,13 @@ function stepGuard(dt) {
   G.yaw = yaw; G.pitch = pitch;
   sendAcc += dt;
   if (sendAcc >= SEND) { sendAcc = 0; if (moved([G.x, G.z, yaw, pitch])) sendHpos(); }
+}
+
+// 비둘기 둘레를 마우스로 자유롭게 도는 카메라. 위로 올려다볼 수도 있다.
+function orbitCam(x, z, dt) {
+  const dist = 2.4, f = camFwd();
+  cam.position.lerp(tmp.set(x - f.x * dist, Math.max(0.12, 0.42 - f.y * dist), -(z - f.z * dist)), Math.min(1, dt * 18));
+  if (f.y > 0) cam.lookAt(cam.position.x + f.x, cam.position.y + f.y, cam.position.z - f.z); else cam.lookAt(x, 0.42, -z);
 }
 
 // ------------------------------------------------------------ 프레임
@@ -560,9 +581,17 @@ function frame(now) {
   }
   // 카메라
   if (bird) {
-    const dist = 2.4, cp = Math.cos(pitch);
-    cam.position.lerp(tmp.set(me.x - Math.sin(yaw) * dist * cp, Math.max(0.25, 0.5 - Math.sin(pitch) * dist), -(me.z - Math.cos(yaw) * dist * cp)), Math.min(1, dt * 18));
-    cam.lookAt(me.x, 0.42, -me.z);
+    orbitCam(me.x, me.z, dt);
+  } else if (watching()) {
+    const [name, id] = spec.list[spec.i];
+    const b = id ? birds.get(id) : null;
+    if (id === 0) {          // 경비가 보는 방향 그대로 어깨 너머에서 본다
+      yaw = G.yaw; pitch = G.pitch;
+      const f = camFwd();
+      cam.position.set(G.x + Math.cos(yaw) * 0.5 - f.x * 2.3, Math.max(0.3, 1.62 - f.y * 2.3), -(G.z - Math.sin(yaw) * 0.5 - f.z * 2.3));
+      cam.lookAt(cam.position.x + f.x, cam.position.y + f.y, cam.position.z - f.z);
+    } else if (b) orbitCam(b.x, b.z, dt);
+    $('role').textContent = '관전: ' + name + (id === 0 ? ' (경비)' : '');
   } else if (guard) {
     const p = guardCam(), f = camFwd();
     cam.position.set(p.x, p.y, -p.z);
@@ -592,7 +621,8 @@ function frame(now) {
     $('timer').textContent = ((t / 60) | 0) + ':' + String(t % 60).padStart(2, '0');
     $('left').textContent = '남은 비둘기 ' + S.left + ' / ' + S.total;
     $('cd').textContent = S.phase === 'countdown' && S.cd > 0 ? S.cd : '';
-    $('hint').style.display = (bird || guard) && document.pointerLockElement !== $('c') ? '' : 'none';
+    $('hint').textContent = watching() ? '클릭하거나 ← → 로 다른 사람 시점 보기' : '화면을 클릭하면 조작할 수 있어요';
+    $('hint').style.display = watching() || ((bird || guard) && document.pointerLockElement !== $('c')) ? '' : 'none';
     $('status').style.display = bird || guard ? '' : 'none'; $('keys').style.display = bird || guard ? '' : 'none';
     $('bar').style.display = bird ? '' : 'none';
     if (bird) {

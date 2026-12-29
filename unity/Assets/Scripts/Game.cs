@@ -96,6 +96,20 @@ public class Game : MonoBehaviour
     Texture2D texDark, texPaper, texYellow, texRed, texGreen, texInk;
 
     bool PlayingBird => role == "pigeon" && alive;
+    // 관전: 남아 있는 플레이어 명단(이름, 새 번호. 경비는 0)과 지금 보고 있는 사람
+    readonly List<(string name, int id)> specList = new List<(string, int)>();
+    int specI;
+    bool Watching => scr == Scr.Play && !PlayingBird && !IsGuard && specList.Count > 0;
+    void SpecNext(int d) { if (specList.Count > 0) specI = (specI + d + specList.Count) % specList.Count; }
+    // 비둘기 둘레를 마우스로 자유롭게 도는 카메라. 위로 올려다볼 수도 있다.
+    void OrbitCam(float x, float z, float dt)
+    {
+        var f = CamFwd; const float dist = 2.4f;
+        float cx = x - f.x * dist, cz = z - f.z * dist, cy = Mathf.Max(0.12f, 0.42f - f.y * dist);
+        Shared.Collide(ref cx, ref cz, 0.3f, cy + 0.2f);
+        cam.transform.position = Vector3.Lerp(cam.transform.position, new Vector3(cx, cy, cz), Mathf.Min(1, dt * 18));
+        if (f.y > 0) cam.transform.rotation = Quaternion.LookRotation(f); else cam.transform.LookAt(new Vector3(x, 0.42f, z));
+    }
     bool Busy => hopT >= 0 || atkT >= 0;
     static string N(float v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 
@@ -532,7 +546,7 @@ public class Game : MonoBehaviour
                 {
                     var d = p - lookPrev; lookPrev = p;
                     yaw += d.x * 0.0055f;
-                    pitch = Mathf.Clamp(pitch - d.y * 0.0055f, IsGuard ? -1.1f : -1.2f, IsGuard ? 0.6f : 0.15f);
+                    pitch = Mathf.Clamp(pitch - d.y * 0.0055f, IsGuard ? -1.1f : -1.35f, IsGuard ? 0.6f : 1.0f);
                 }
             }
         }
@@ -625,8 +639,9 @@ public class Game : MonoBehaviour
                 if (m["phase"].S() == "lobby" && myId != 0) { ClearRound(); phase = "lobby"; Show(Scr.Lobby); }
                 break;
             case "round":
-                ClearRound();
-                role = m["role"].S(); birdId = m["birdId"].I(); alive = role == "pigeon";
+                ClearRound(); specList.Clear(); specI = 0;
+                role = m["role"].S();
+                if (!touchUI && role != "spectator" && autoRole == "") Cursor.lockState = CursorLockMode.Locked; birdId = m["birdId"].I(); alive = role == "pigeon";
                 full = m["full"].F(); lives = m["lives"].I(); catches = 0; total = m["total"].I();
                 cd = Mathf.CeilToInt(m["cd"].F()); phase = cd > 0 ? "countdown" : "playing"; timeLeft = Mathf.CeilToInt(m["time"].F());
                 foreach (var o in m["birds"].Arr()) { var a = o.Arr(); AddBird(a[0].I(), a[1].F(), a[2].F(), a[3].F(), a[4].I()); }
@@ -650,6 +665,11 @@ public class Game : MonoBehaviour
                 feed.Clear();
                 Show(Scr.Play);
                 Say(role == "pigeon" ? "경비 " + guardName + " 님에게 들키지 마세요" : IsGuard ? "사람이 조종하는 비둘기를 찾아 쏘세요" : "진행 중인 판을 구경합니다");
+                break;
+            case "spec":
+                specList.Clear();
+                foreach (var o in m["list"].Arr()) { var a = o.Arr(); specList.Add((a[0].S(), a[1].I())); }
+                if (specI >= specList.Count) specI = 0;
                 break;
             case "me": full = m["full"].F(); lives = m["lives"].I(); catches = m["catches"].I(); break;
             case "s": OnSnap(m); break;
@@ -698,6 +718,12 @@ public class Game : MonoBehaviour
                 var from = gv != null ? gv.Muzzle : new Vector3(gx, Shared.Eye, gz);
                 ShotFx(from, end);
                 if (hit == 0) { if (IsGuard) Say("빗나갔어요"); break; }
+                if (ev.ContainsKey("hurt"))      // 사람 비둘기는 한 발은 버틴다
+                {
+                    Puff(end.x, end.y, end.z, new Color(0.85f, 0.85f, 0.87f), 14, 2.2f);
+                    Say(hit == birdId && PlayingBird ? "총에 맞았어요! 한 번 더 맞으면 잡혀요" : IsGuard ? "명중! 한 발 더 맞혀야 잡혀요" : name + " 님이 총에 맞았어요");
+                    break;
+                }
                 if (hit == birdId && PlayingBird) Out("경비에게 잡혔어요");
                 else if (name != "") Say(IsGuard ? name + " 님 검거!" : name + " 님이 잡혔어요");
                 else Say(IsGuard ? "진짜 비둘기였어요" : "경비가 엉뚱한 비둘기를 쐈어요");
@@ -768,10 +794,10 @@ public class Game : MonoBehaviour
             if (!locked) Cursor.lockState = CursorLockMode.Locked;
             else DoAttack();
         }
-        if (!touchUI && (locked || Input.GetMouseButton(1)))
+        if (!touchUI)      // 마우스만 움직이면 시점이 돈다 (이동 방향키와 무관)
         {
             yaw += Input.GetAxis("Mouse X") * 0.03f;
-            pitch = Mathf.Clamp(pitch + Input.GetAxis("Mouse Y") * 0.03f, -1.2f, 0.15f);
+            pitch = Mathf.Clamp(pitch + Input.GetAxis("Mouse Y") * 0.03f, -1.35f, 1.0f);
         }
         if (Input.GetKeyDown(KeyCode.E)) DoPeck();
         if (Input.GetKeyDown(KeyCode.Q)) DoCoo();
@@ -985,12 +1011,29 @@ public class Game : MonoBehaviour
         // 카메라
         if (play && iAmBird)
         {
-            float dist = 2.4f, cp = Mathf.Cos(pitch);
-            float cx = mx - Mathf.Sin(yaw) * dist * cp, cz = mz - Mathf.Cos(yaw) * dist * cp;
-            float cy = Mathf.Max(0.25f, 0.5f - Mathf.Sin(pitch) * dist);
-            Shared.Collide(ref cx, ref cz, 0.3f, cy + 0.2f);
-            cam.transform.position = Vector3.Lerp(cam.transform.position, new Vector3(cx, cy, cz), Mathf.Min(1, dt * 18));
-            cam.transform.LookAt(new Vector3(mx, 0.42f, mz));
+            OrbitCam(mx, mz, dt);
+        }
+        else if (Watching)
+        {
+            // 시점 전환: 클릭, 좌우 방향키, 화면 터치
+            bool tap = Input.GetMouseButtonDown(0) && GUIUtility.hotControl == 0;
+            foreach (var t in Input.touches) if (t.phase == TouchPhase.Began) tap = true;
+            if (tap || Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.D) || Input.GetKeyDown(KeyCode.Space)) SpecNext(1);
+            if (Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.A)) SpecNext(-1);
+            var (_, sid) = specList[specI];
+            if (sid == 0)      // 경비가 보는 방향 그대로 어깨 너머에서 본다
+            {
+                yaw = gyaw; pitch = gpitch;
+                var pivot = new Vector3(gx, 1.62f, gz) + new Vector3(Mathf.Cos(yaw), 0, -Mathf.Sin(yaw)) * 0.5f;
+                var p = pivot - CamFwd * 2.3f; p.y = Mathf.Max(0.3f, p.y);
+                cam.transform.position = p;
+                cam.transform.rotation = Quaternion.LookRotation(CamFwd);
+            }
+            else if (birds.TryGetValue(sid, out var sb))
+            {
+                if (!touchUI) { yaw += Input.GetAxis("Mouse X") * 0.03f; pitch = Mathf.Clamp(pitch + Input.GetAxis("Mouse Y") * 0.03f, -1.35f, 1.0f); }
+                OrbitCam(sb.x, sb.z, dt);
+            }
         }
         else if (iAmGuard)
         {
@@ -1303,7 +1346,7 @@ public class Game : MonoBehaviour
         GUILayout.EndArea();
         GUILayout.BeginArea(new Rect(a.x + 362, a.y, a.width - 362, a.height));
         Rule("비둘기", "진짜 비둘기 틈에 숨어서 제한시간을 버티면 이깁니다. 같은 편은 머리 위 이름표로 알아볼 수 있어요.", "WASD 걷기 · Shift 빨리 걷기 · E 쪼기 · Space 푸드덕 · Q 구구");
-        Rule("경비", "제한시간 안에 사람 비둘기를 전부 잡아야 이깁니다. 총알은 비둘기 수보다 3발 많으니 아껴 쓰세요.", "WASD 이동 · Shift 달리기 · 클릭 사격 · V 1인칭 전환");
+        Rule("경비", "제한시간 안에 사람 비둘기를 전부 잡아야 이깁니다. 총알은 플레이어 비둘기 수의 3배이고, 플레이어 비둘기는 두 발을 맞혀야 잡힙니다.", "WASD 이동 · Shift 달리기 · 클릭 사격 · V 1인칭 전환");
         Rule("배고픔", "배가 비면 몸이 길어지고 사람처럼 걸어서 금방 들킵니다. 식빵은 여기저기 생기니 틈틈이 쪼아 먹으세요.", "");
         GUILayout.EndArea();
     }
@@ -1329,6 +1372,11 @@ public class Game : MonoBehaviour
         }
         if (touchUI && mine && (phase == "countdown" || phase == "playing")) TouchGui();
         GUI.Label(new Rect(insL + 16, 16, 110, 42), PlayingBird ? "비둘기" : IsGuard ? "경비" : "관전 중", sBox);
+        if (Watching)
+        {
+            var (wn, wid) = specList[specI];
+            GUI.Label(new Rect(W / 2 - 220, H - 150, 440, 42), "<b>" + wn + (wid == 0 ? " (경비)" : "") + "</b> 시점 · " + (touchUI ? "화면을 누르면" : "클릭하거나 ← → 로") + " 전환", sBox);
+        }
         int t = Mathf.Max(0, timeLeft);
         var big = new GUIStyle(sBox) { fontSize = 24 };
         GUI.Label(new Rect(W / 2 - 60, 16, 120, 48), (t / 60) + ":" + (t % 60).ToString("00"), big);
