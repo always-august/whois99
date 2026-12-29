@@ -143,7 +143,7 @@ function poseGuard() {
   const g = G.v, mv = Math.min(1, G.speed / 2), sw = Math.sin(G.phase) * 32 * mv;
   g.root.position.set(G.x, 0, -G.z); g.root.rotation.y = -G.yaw;
   rot(g.aim, -THREE.MathUtils.clamp(G.pitch + G.recoil * 0.28, -1.2, 0.9) / D2R, 0, 0);
-  const hide = fpv && isGuard() && S.scr === 'play';     // 1인칭: 내 몸은 숨기고 팔과 총만 보인다
+  const hide = fpv && isGuard() && G === MY && S.scr === 'play';     // 1인칭: 내 몸은 숨기고 팔과 총만 보인다
   g.body.visible = g.legL.visible = g.legR.visible = !hide;
   g.aim.position.z = g.aimZ - (hide ? G.recoil * 0.06 : 0);
   rot(g.legL, sw, 0, 0); rot(g.legR, -sw, 0, 0);
@@ -153,7 +153,10 @@ function poseGuard() {
 // ------------------------------------------------------------ 상태
 const S = { scr: 'home', myId: 0, hostId: 0, code: '', role: 'none', phase: 'lobby', birdId: 0, alive: false, full: 0, catches: 0, ammo: 0, total: 0, left: 0, cd: 0, time: 0, guardName: '', myName: '', roundTime: 180 };
 const birds = new Map(), leaving = [], crumbs = new Map(), fx = [], mates = new Map();   // mates: birdId → { name, el }
-const G = { v: null, x: 0, z: 0, yaw: 0, pitch: 0, tx: 0, tz: 0, tyaw: 0, tpitch: 0, speed: 0, phase: 0, recoil: 0 };
+// 경비는 여러 명일 수 있다. GS: 번호 → 경비, MY: 내가 조종하는 경비, G: 지금 다루는(또는 보고 있는) 경비
+const newG = () => ({ v: null, x: 0, z: 0, yaw: 0, pitch: 0, tx: 0, tz: 0, tyaw: 0, tpitch: 0, speed: 0, phase: 0, recoil: 0 });
+const GS = new Map();
+let G = newG(), MY = null;
 const me = { x: 0, z: 0, h: 0, peckT: 0, hopT: -1, hopCd: 0, cooCd: 0, shotCd: 0 };
 let yaw = 0, pitch = -0.3, sendAcc = 0, ws = null, formScr = 'home', fpv = false, shake = 0;
 const flash = new THREE.PointLight(0xffc860, 0, 14, 1.5);
@@ -180,7 +183,8 @@ function clearRound() {
   for (const f of fx) scene.remove(f.m);
   fx.length = 0;
   mates.clear(); $('tags').innerHTML = '';
-  if (G.v) { scene.remove(G.v.root); G.v = null; }
+  for (const g of GS.values()) if (g.v) scene.remove(g.v.root);
+  GS.clear(); MY = null; G = newG();
 }
 // 식빵 한 장: 갈색 테두리 안에 흰 속살, 위쪽이 살짝 넓다
 function addCrumb(id, x, z) {
@@ -256,7 +260,7 @@ function shotFx(from, end) {
   fx.push({ m: cube(G.x + Math.cos(G.yaw) * 0.25, 1.36, G.z - Math.sin(G.yaw) * 0.25, 0.05, 0xd8b040), vx: Math.cos(G.yaw) * 2.2, vy: 2.4, vz: -Math.sin(G.yaw) * 2.2, life: 0.9, max: 0.9, size: 0.05 });   // 탄피
   flash.position.set(from.x, from.y, -from.z); flash.intensity = 60;
   const dist = Math.hypot(cam.position.x - from.x, cam.position.z + from.z);
-  shake = Math.max(shake, isGuard() ? 1 : Math.max(0, 0.6 - dist / 20));
+  shake = Math.max(shake, isGuard() && G === MY ? 1 : Math.max(0, 0.6 - dist / 20));
   G.recoil = 1;
   sfx('bang', from.x, from.z, 2.2);
 }
@@ -290,7 +294,7 @@ $('goFind').onclick = () => { setErr(''); show('find'); };
 for (const b of document.querySelectorAll('.back')) b.onclick = () => show('home');
 for (const b of $('inTime').children) b.onclick = () => { for (const o of $('inTime').children) o.classList.toggle('on', o === b); };
 $('inRoom').oninput = () => { $('inRoom').value = $('inRoom').value.replace(/\D/g, ''); };
-$('doCreate').onclick = () => { formScr = 'create'; connect({ t: 'create', name: $('inName').value, title: $('inTitle').value, max: +$('inMax').value, map: $('inMap').value, bots: +$('bots').value, time: +$('inTime').querySelector('.on').dataset.v }); };
+$('doCreate').onclick = () => { formScr = 'create'; connect({ t: 'create', name: $('inName').value, title: $('inTitle').value, max: +$('inMax').value, map: $('inMap').value, bots: +$('bots').value, guards: +$('inGuards').value, time: +$('inTime').querySelector('.on').dataset.v }); };
 // 대기실에서 닉네임 바꾸기
 const setName = () => { const v = $('lbName').value.trim(); if (!v) return; send({ t: 'name', name: v }); localStorage.setItem('gugu-name', v); $('inName').value = v; $('lbName').blur(); };
 $('setName').onclick = setName;
@@ -328,7 +332,7 @@ function onMsg(m) {
     case 'lobby': {
       S.hostId = m.host; S.code = m.code; S.roundTime = m.time;
       $('lbTitle').textContent = m.title; $('lbCode').textContent = m.code;
-      $('lbInfo').textContent = '고층 빌딩 옥상 · ' + m.time / 60 + '분 · 최대 ' + m.max + '명' + (m.bots ? ' · 봇 ' + m.bots + '명' : '');
+      $('lbInfo').textContent = '고층 빌딩 옥상 · ' + m.time / 60 + '분 · 최대 ' + m.max + '명 · 경비 ' + m.guards + '명' + (m.bots ? ' · 봇 ' + m.bots + '명' : '');
       $('lbLink').textContent = location.origin + '/?room=' + m.code;
       $('lbCount').textContent = '참가자 ' + m.players.length + ' / ' + m.max;
       { const mine = m.players.find((p) => p.id === S.myId); if (mine && document.activeElement !== $('lbName')) $('lbName').value = mine.name; }
@@ -348,7 +352,7 @@ function onMsg(m) {
     }
     case 'round': {
       clearRound(); spec.list = []; spec.i = 0; S.hp = 2; $('who').innerHTML = '';
-      Object.assign(S, { role: m.role, birdId: m.birdId, alive: m.role === 'pigeon' || m.role === 'guard', full: m.full, catches: 0, total: m.total, ammo: m.ammo, guardName: m.guardName, time: m.time, cd: Math.ceil(m.cd), phase: m.cd > 0 ? 'countdown' : 'playing' });
+      Object.assign(S, { role: m.role, birdId: m.birdId, alive: m.role === 'pigeon' || m.role === 'guard', full: m.full, catches: 0, total: m.total, ammo: m.ammo, time: m.time, cd: Math.ceil(m.cd), phase: m.cd > 0 ? 'countdown' : 'playing' });
       for (const [id, x, z, h, v] of m.birds) addBird(id, x, z, h, v);
       for (const [id, x, z] of m.crumbs) addCrumb(id, x, z);
       for (const [id, name] of m.mates) {          // 같은 편 비둘기 이름표
@@ -356,7 +360,9 @@ function onMsg(m) {
         const el = document.createElement('div'); el.className = 'tag'; el.textContent = name; $('tags').append(el);
         mates.set(id, { name, el });
       }
-      Object.assign(G, { x: m.hu[0], z: m.hu[1], yaw: m.hu[2], pitch: m.hu[3], tx: m.hu[0], tz: m.hu[1], tyaw: m.hu[2], tpitch: m.hu[3], speed: 0, recoil: 0, v: makeGuardView() });
+      for (const [pid, x, z, gy, gp] of m.gs) GS.set(pid, Object.assign(newG(), { x, z, yaw: gy, pitch: gp, tx: x, tz: z, tyaw: gy, tpitch: gp, v: makeGuardView() }));
+      MY = GS.get(S.myId) || null; G = MY || GS.values().next().value || newG();
+      S.guardName = m.guards.map((g) => g[1]).join(', '); S.nGuards = m.guards.length;
       if (m.you) { Object.assign(me, { x: m.you.x, z: m.you.z, h: m.you.h, peckT: 0, hopT: -1, hopCd: 0 }); yaw = me.h; pitch = -0.3; }
       if (isGuard()) { yaw = G.yaw; pitch = -0.1; me.shotCd = 0; }
       $('feed').innerHTML = '';
@@ -386,7 +392,8 @@ function onMsg(m) {
 }
 function onSnap(m) {
   S.time = m.time; S.left = m.left; S.cd = m.cd; S.ammo = m.ammo; S.phase = m.cd > 0 ? 'countdown' : 'playing';
-  [G.tx, G.tz, G.tyaw, G.tpitch] = m.hu;
+  for (const [pid, x, z, gy, gp] of m.gs) { const g = GS.get(pid); if (g) { g.tx = x; g.tz = z; g.tyaw = gy; g.tpitch = gp; } }
+  for (const [pid, g] of GS) if (!m.gs.some((r) => r[0] === pid)) { scene.remove(g.v.root); GS.delete(pid); }     // 나간 경비
   for (const e of m.ev) onEvent(e);
   const seen = new Set();
   for (const [id, x, z, h, fl] of m.b) {
@@ -409,9 +416,11 @@ function onEvent(e) {
     case 'starve': if (e.id === S.birdId && isBird()) say('배가 비어서 몸이 길어졌어요. 식빵을 먹으세요'); break;
     case 'shot': {
       const end = { x: e.p[0], y: e.p[1], z: e.p[2] };
+      const keep = G; G = GS.get(e.g) || G;      // 쏜 경비 자리에서 효과를 낸다
       const f = { x: G.x + Math.sin(G.yaw) * 1.0, y: 1.36, z: G.z + Math.cos(G.yaw) * 1.0 };
       shotFx(f, end);
-      if (!e.hit) { if (isGuard()) say('빗나갔어요'); break; }
+      const mineShot = G === MY; G = keep;
+      if (!e.hit) { if (mineShot) say('빗나갔어요'); break; }
       sfx('hit', end.x, end.z, 1.2);
       if (e.hurt) {      // 사람 비둘기는 한 발은 버틴다
         puff(end.x, end.y, end.z, 0xd8d8de, 14, 2.2);
@@ -560,11 +569,12 @@ function drawMini(bird, guard) {
   const dot = (x, z, r, c) => { mini.fillStyle = c; mini.beginPath(); mini.arc(px(x), py(z), r, 0, 7); mini.fill(); };
   if (bird || (!guard && S.role !== 'guard')) for (const c of crumbs.values()) dot(c.position.x, -c.position.z, 4, '#f2c078');
   if (!guard) for (const id of mates.keys()) { const b = birds.get(id); if (b && id !== S.birdId) dot(b.x, b.z, 6, '#7fd4ff'); }
+  if (guard) for (const g of GS.values()) if (g !== MY) dot(g.x, g.z, 7, '#ffb060');     // 동료 경비
   const w = watching();
   let sx, sz, sh;
   if (bird) { sx = me.x; sz = me.z; sh = me.h; }
   else if (guard) { sx = G.x; sz = G.z; sh = yaw; }
-  else if (w && w[1] === 0) { sx = G.x; sz = G.z; sh = G.yaw || 0; }
+  else if (w && w[1] < 0) { sx = G.x; sz = G.z; sh = G.yaw || 0; }
   else if (w && birds.get(w[1])) { const b = birds.get(w[1]); sx = b.x; sz = b.z; sh = b.h; }
   else return;
   mini.save(); mini.translate(px(sx), py(sz)); mini.rotate(sh);
@@ -675,8 +685,10 @@ function frame(now) {
     else { f.vy -= 5 * dt; f.m.position.x += f.vx * dt; f.m.position.y += f.vy * dt; f.m.position.z -= f.vz * dt; f.m.scale.setScalar(f.size * k); }
     if (f.life <= 0) { scene.remove(f.m); fx.splice(i, 1); }
   }
-  if (G.v) {
-    if (!guard) {
+  const keepG = G;
+  for (const g of GS.values()) {
+    G = g;
+    if (!(guard && g === MY)) {
       const k = Math.min(1, dt * 12), ox = G.x, oz = G.z;
       G.x += (G.tx - G.x) * k; G.z += (G.tz - G.z) * k; G.yaw += angDiff(G.tyaw, G.yaw) * k; G.pitch += (G.tpitch - G.pitch) * k;
       G.speed += ((S.phase === 'result' ? 0 : Math.hypot(G.x - ox, G.z - oz) / Math.max(dt, 1e-4)) - G.speed) * Math.min(1, dt * 10);
@@ -686,6 +698,7 @@ function frame(now) {
     if (G.speed > 0.6 && Math.floor(G.phase / Math.PI) !== Math.floor(oph / Math.PI)) sfx('step', G.x, G.z, G.speed > 3 ? 1 : 0.7);   // 경비 발소리
     poseGuard();
   }
+  G = keepG;
   // 카메라
   if (stepStage(dt, time)) {
     // 대기실: 모여 있는 비둘기들을 비춘다
@@ -693,14 +706,15 @@ function frame(now) {
     orbitCam(me.x, me.z, dt);
   } else if (watching()) {
     const [name, id] = spec.list[spec.i];
-    const b = id ? birds.get(id) : null;
-    if (id === 0) {          // 경비가 보는 방향 그대로 어깨 너머에서 본다
+    const b = id > 0 ? birds.get(id) : null;
+    if (id < 0 && GS.get(-id)) G = GS.get(-id);
+    if (id < 0) {          // 경비가 보는 방향 그대로 어깨 너머에서 본다
       yaw = G.yaw; pitch = G.pitch;
       const f = camFwd();
       cam.position.set(G.x + Math.cos(yaw) * 0.5 - f.x * 2.3, Math.max(0.3, 1.62 - f.y * 2.3), -(G.z - Math.sin(yaw) * 0.5 - f.z * 2.3));
       cam.lookAt(cam.position.x + f.x, cam.position.y + f.y, cam.position.z - f.z);
     } else if (b) orbitCam(b.x, b.z, dt);
-    $('role').textContent = '관전: ' + name + (id === 0 ? ' (경비)' : '');
+    $('role').textContent = '관전: ' + name + (id < 0 ? ' (경비)' : '');
   } else if (guard) {
     const p = guardCam(), f = camFwd();
     cam.position.set(p.x, p.y, -p.z);
@@ -748,4 +762,4 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 loadAssets().catch((e) => { console.error(e); $('loading').textContent = '에셋을 불러오지 못했어요: ' + e.message; });
-window.__gugu = { S, G, me, birds, crumbs, mates, guardShoot };   // 점검용
+window.__gugu = { S, get G() { return G; }, GS, me, birds, crumbs, mates, guardShoot };   // 점검용

@@ -13,6 +13,7 @@ const COUNTDOWN = 6;
 const LIVES = 3;            // 진짜 비둘기를 잘못 덮칠 수 있는 횟수
 const HUNGER_SECONDS = (typeof process !== 'undefined' && +process.env.HUNGER_SECONDS) || 75;   // 배가 가득 찬 상태에서 바닥까지 걸리는 시간  // 가득 찬 배가 비는 데 걸리는 시간
 const EAT_GAIN = 20;
+const MAX_GUARDS = 3;
 const RESULT_SECONDS = 60;    // 결과 화면에 머무는 시간. 방장이 재경기를 누르면 바로 다음 판으로 간다
 const RUN_HUNGER = 1.5;       // 빨리 걷는 동안 배고픔이 줄어드는 배수
 const AMMO_PER_PIGEON = 3;    // 경비의 총알 수 = 플레이어 비둘기 수 × 3
@@ -38,10 +39,12 @@ function bcast(room, o) {
 }
 function humans(room) { return [...room.players.values()].filter((p) => !p.bot); }
 function removeBots(room) { for (const p of [...room.players.values()]) if (p.bot) room.players.delete(p.id); }
+function guards(room) { return [...room.players.values()].filter((p) => p.role === 'guard' && p.hu); }
+const guardRows = (room) => guards(room).map((g) => [g.id, r2(g.hu.x), r2(g.hu.z), r2(g.hu.yaw), r2(g.hu.pitch)]);
 function alive(room) { return [...room.players.values()].filter((p) => p.role === 'pigeon' && p.alive); }
 function lobbyMsg(room) {
   return {
-    t: 'lobby', code: room.code, phase: room.phase, host: room.hostId, max: room.max, title: room.title, map: room.map, time: room.roundTime, bots: Math.max(0, Math.min(room.bots || 0, room.max - humans(room).length)),
+    t: 'lobby', code: room.code, phase: room.phase, host: room.hostId, max: room.max, title: room.title, map: room.map, time: room.roundTime, guards: room.guards || 1, bots: Math.max(0, Math.min(room.bots || 0, room.max - humans(room).length)),
     players: humans(room).map((p) => ({ id: p.id, name: p.name })),
   };
 }
@@ -79,8 +82,8 @@ function roundMsg(room, p) {
     you: me ? { x: me.x, z: me.z, h: me.h } : null,
     cd: room.phase === 'countdown' ? room.cd : 0,
     time: room.time, full: p.full, lives: p.lives, total: room.total,
-    hu: [r2(room.hu.x), r2(room.hu.z), r2(room.hu.yaw), r2(room.hu.pitch)], ammo: room.ammo,
-    guardName: (room.players.get(room.guardId) || {}).name || '',
+    gs: guardRows(room), ammo: room.ammo,
+    guards: guards(room).map((g) => [g.id, g.name]),
     // 같은 편 비둘기는 서로 알아본다 (경비와 관전자에게는 보내지 않는다)
     mates: p.role === 'pigeon' ? [...room.players.values()].filter((q) => q.role === 'pigeon' && q !== p).map((q) => [q.birdId, q.name]) : [],
   };
@@ -100,15 +103,17 @@ function startRound(room, nBots = 0, want = 'random') {
   room.crumbs = new Map();
   room.crumbSeq = 1;
   room.events = [];
-  // 경비 한 명 뽑기
-  const host = room.players.get(room.hostId), botsIn = ps.filter((p) => p.bot);
-  let cands = ps.filter((p) => p.id !== room.lastGuard);
-  if (!cands.length) cands = ps;
-  if (want === 'guard' && host) cands = [host];
-  else if (want === 'pigeon' && host) cands = botsIn.length ? botsIn : ps.filter((p) => p !== host);
-  const guard = cands[(Math.random() * cands.length) | 0];
-  room.lastGuard = room.guardId = guard.id;
-  const pigeons = ps.filter((p) => p !== guard);
+  // 경비 뽑기: 방에서 정한 수만큼 무작위로. 직전 판 경비는 되도록 빼고, 비둘기는 적어도 한 명 남긴다
+  const host = room.players.get(room.hostId);
+  const nGuards = Math.max(1, Math.min(room.guards || 1, ps.length - 1));
+  const shuffled = ps.slice().sort(() => Math.random() - 0.5);
+  const last = room.lastGuards || [];
+  let order = [...shuffled.filter((p) => !last.includes(p.id)), ...shuffled.filter((p) => last.includes(p.id))];
+  if (want === 'guard' && host) order = [host, ...order.filter((p) => p !== host)];
+  else if (want === 'pigeon' && host) order = [...order.filter((p) => p !== host), host];
+  const gList = order.slice(0, nGuards);
+  room.lastGuards = gList.map((p) => p.id);
+  const pigeons = ps.filter((p) => !gList.includes(p));
   room.total = pigeons.length;
   // 새 id 는 섞어서 부여: id 로 사람과 NPC 를 구분할 수 없게
   const ids = Array.from({ length: NPC_COUNT + pigeons.length }, (_, i) => i + 1);
@@ -122,10 +127,14 @@ function startRound(room, nBots = 0, want = 'random') {
     room.birds.set(b.id, b);
     return b;
   };
-  Object.assign(guard, { role: 'guard', alive: true, status: 'guard', by: '', full: 100, lives: 0, catches: 0, lastShot: 0, birdId: 0 });
-  room.hu = { x: -1, z: -6.6, yaw: 0, pitch: 0 };
-  room.ammo = pigeons.length * AMMO_PER_PIGEON;
-  room.hb = guard.bot ? { shotT: Math.min(rand(9, 14), room.roundTime * 0.15), gap: (room.roundTime * 0.75) / (pigeons.length + 3), target: 0, aim: 0, chase: 0, tx: 0, tz: 0, wt: 0 } : null;
+  for (const p of ps) { p.hu = null; p.hb = null; }
+  gList.forEach((guard, i) => {
+    Object.assign(guard, { role: 'guard', alive: true, status: 'guard', by: '', full: 100, lives: 0, catches: 0, lastShot: 0, birdId: 0 });
+    guard.hu = { x: -1 + (i - (gList.length - 1) / 2) * 1.6, z: -6.6, yaw: 0, pitch: 0 };
+    collide(guard.hu, HUNTER.r);
+    guard.hb = guard.bot ? { shotT: Math.min(rand(9, 14), room.roundTime * 0.15), gap: (room.roundTime * 0.75) * gList.length / (pigeons.length + 3), target: 0, aim: 0, chase: 0, tx: 0, tz: 0, wt: 0 } : null;
+  });
+  room.ammo = pigeons.length * AMMO_PER_PIGEON;      // 총알은 경비들이 함께 쓴다
   for (const p of pigeons) {
     Object.assign(p, { role: 'pigeon', alive: true, status: 'alive', by: '', full: START_FULL, lives: LIVES, catches: 0, lastHop: 0, lastCoo: 0, lastAtk: 0, susp: 0.12, still: 0 });
     p.birdId = mk(p.id, p.bot).id;
@@ -262,7 +271,7 @@ function pickNext(room, b) {
 }
 // ---------- 경비 ----------
 function fireShot(room, guard, d) {
-  const o = { x: room.hu.x, y: HUNTER.eye, z: room.hu.z };
+  const o = { x: guard.hu.x, y: HUNTER.eye, z: guard.hu.z };
   let best = rayWorld(o, d), hit = null;
   for (const b of room.birds.values()) {
     const t = raySphere(o, d, b.x, BIRD.hitY, b.z, BIRD.hitR);
@@ -270,7 +279,7 @@ function fireShot(room, guard, d) {
   }
   room.ammo--;
   const end = [r2(o.x + d.x * best), r2(o.y + d.y * best), r2(o.z + d.z * best)];
-  const ev = { e: 'shot', p: end, hit: 0, name: '', by: guard.name };
+  const ev = { e: 'shot', p: end, hit: 0, name: '', by: guard.name, g: guard.id };
   if (hit) {
     ev.hit = hit.id;
     const victim = hit.pid && room.players.get(hit.pid);
@@ -285,9 +294,8 @@ function fireShot(room, guard, d) {
   room.events.push(ev);
   startle(room, end[0], end[2], 0);
 }
-function botGuard(room, dt) {
-  const hb = room.hb, hu = room.hu, guard = room.players.get(room.guardId);
-  if (!guard) return;
+function botGuard(room, guard, dt) {
+  const hb = guard.hb, hu = guard.hu;
   const face = (x, z) => {
     const d = angDiff(Math.atan2(x - hu.x, z - hu.z), hu.yaw), m = 3.5 * dt;
     hu.yaw += Math.abs(d) < m ? d : Math.sign(d) * m;
@@ -425,7 +433,7 @@ function tick(room) {
   if (!inRound(room)) return;
   const dt = TICK;
   for (const p of room.players.values()) if (!p.bot && p.role === 'pigeon' && p.alive) { const b = room.birds.get(p.birdId); if (b) glide(b); }
-  if (room.hu) glideGuard(room.hu);
+  for (const g of guards(room)) glideGuard(g.hu);
   if (room.phase === 'countdown') {
     room.cd -= dt;
     if (room.cd <= 0) { room.phase = 'playing'; room.events.push({ e: 'go' }); }
@@ -464,9 +472,10 @@ function tick(room) {
       room.crumbTimer = rand(4, 7);
       if (room.crumbs.size < MAX_CRUMBS) { const p = randPoint(); spawnCluster(room, p.x, p.z); }
     }
-    if (room.hb) botGuard(room, dt);
-    const left = alive(room), guard = room.players.get(room.guardId);
-    const guardCanShoot = guard && room.ammo > 0;
+    const gl = guards(room);
+    for (const g of gl) if (g.hb) botGuard(room, g, dt);
+    const left = alive(room), guard = gl.find((g) => !g.bot);
+    const guardCanShoot = gl.length > 0 && room.ammo > 0;
     if (left.length === 0) room.pendingEnd = 'none';
     else if (!guardCanShoot) room.pendingEnd = 'ammo';
     else if (!left.some((p) => !p.bot) && !(guard && !guard.bot)) room.pendingEnd = 'nohuman';
@@ -475,14 +484,14 @@ function tick(room) {
   const snap = JSON.stringify({
     t: 's',
     b: [...room.birds.values()].sort((a, b) => a.id - b.id).map((b) => [b.id, r2(b.x), r2(b.z), r2(b.h), (b.peck ? 1 : 0) | (b.starve ? 2 : 0)]),
-    hu: [r2(room.hu.x), r2(room.hu.z), r2(room.hu.yaw), r2(room.hu.pitch)], ammo: room.ammo,
+    gs: guardRows(room), ammo: room.ammo,
     time: Math.max(0, Math.ceil(room.time)), left: alive(room).length,
     cd: room.phase === 'countdown' ? Math.ceil(room.cd) : 0,
     ev: room.events,
   });
   room.events = [];
   // 관전자에게는 시점을 고를 수 있게 남아 있는 플레이어 명단을 보낸다 (바뀔 때만)
-  const spec = JSON.stringify({ t: 'spec', list: [...room.players.values()].filter((q) => q.role === 'guard' || (q.role === 'pigeon' && q.alive)).map((q) => [q.name, q.role === 'guard' ? 0 : q.birdId]) });
+  const spec = JSON.stringify({ t: 'spec', list: [...room.players.values()].filter((q) => q.role === 'guard' || (q.role === 'pigeon' && q.alive)).map((q) => [q.name, q.role === 'guard' ? -q.id : q.birdId]) });
   // 참가자 현황: [번호, 이름, 상태] 상태는 g 경비, p 비둘기, x 잡힘, s 관전 (바뀔 때만 보낸다)
   const who = JSON.stringify({ t: 'who', list: [...room.players.values()].map((q) => [q.id, q.name, q.role === 'guard' ? 'g' : q.role === 'pigeon' ? (q.alive ? 'p' : 'x') : 's']) });
   for (const p of room.players.values()) {
@@ -514,7 +523,8 @@ function onMessage(p, m) {
       // 봇 수와 방장 역할도 방을 만들 때 정해 둔다
       const bots = Math.max(0, Math.min(max - 1, m.bots === undefined ? 0 : m.bots | 0));
       const wantRole = ['guard', 'pigeon'].includes(m.role) ? m.role : 'random';
-      r = { code, title, max, map, roundTime, bots, wantRole, players: new Map(), hostId: 0, phase: 'lobby', birds: new Map(), crumbs: new Map(), events: [], time: 0, total: 0, ammo: 0, guardId: 0, hu: { x: 0, z: 0, yaw: 0, pitch: 0 } };
+      const nGuard = Math.max(1, Math.min(MAX_GUARDS, (m.guards | 0) || 1));
+      r = { code, title, max, map, roundTime, bots, wantRole, guards: nGuard, players: new Map(), hostId: 0, phase: 'lobby', birds: new Map(), crumbs: new Map(), events: [], time: 0, total: 0, ammo: 0, guardId: 0, hu: { x: 0, z: 0, yaw: 0, pitch: 0 } };
       r.timer = setInterval(() => tick(r), TICK * 1000);
       rooms.set(code, r);
     } else {
@@ -600,7 +610,8 @@ function onMessage(p, m) {
       if (!inRound(room) || p.role !== 'guard') break;
       const x = num(m.x), z = num(m.z), yaw = num(m.yaw), pitch = num(m.pitch);
       if (x === null || z === null || yaw === null || pitch === null) break;
-      const hu = room.hu;
+      const hu = p.hu;
+      if (!hu) break;
       hu.nyaw = yaw; hu.npitch = pitch; hu.nl = GLIDE_TICKS;
       if (hu.nx === undefined) { hu.nx = hu.x; hu.nz = hu.z; }
       if (room.phase === 'countdown' || Math.hypot(x - hu.nx, z - hu.nz) > 4) break;
@@ -609,8 +620,8 @@ function onMessage(p, m) {
       break;
     }
     case 'shoot': {
-      if (room.phase !== 'playing' || p.role !== 'guard' || room.ammo <= 0 || now - p.lastShot < 700) break;
-      settleGuard(room.hu);
+      if (room.phase !== 'playing' || p.role !== 'guard' || !p.hu || room.ammo <= 0 || now - p.lastShot < 700) break;
+      settleGuard(p.hu);
       const d = { x: num(m.dx), y: num(m.dy), z: num(m.dz) };
       if (d.x === null || d.y === null || d.z === null) break;
       const len = Math.hypot(d.x, d.y, d.z);

@@ -29,6 +29,18 @@ public class Game : MonoBehaviour
     string nick = ""; bool nickEdited;      // 대기실에서 바꾸는 닉네임
     // 건물 경비
     GuardView gv;
+    // 경비는 여러 명일 수 있다. gx, gz 같은 값은 내가 조종하거나 보고 있는 경비(mainGuard)이고 나머지는 others 에 둔다
+    class OG { public GuardView v; public float x, z, yaw, pitch, tx, tz, tyaw, tpitch, phase, speed, recoil; }
+    readonly Dictionary<int, OG> others = new Dictionary<int, OG>();
+    int mainGuard, inGuards = 1, roomGuards = 1;
+    void SwapMain(int pid)
+    {
+        if (pid == mainGuard || !others.TryGetValue(pid, out var o)) return;
+        others.Remove(pid);
+        others[mainGuard] = new OG { v = gv, x = gx, z = gz, yaw = gyaw, pitch = gpitch, tx = gtx, tz = gtz, tyaw = gtyaw, tpitch = gtpitch, phase = gphase, speed = gspeed, recoil = recoil };
+        gv = o.v; gx = o.x; gz = o.z; gyaw = o.yaw; gpitch = o.pitch; gtx = o.tx; gtz = o.tz; gtyaw = o.tyaw; gtpitch = o.tpitch; gphase = o.phase; gspeed = o.speed; recoil = o.recoil;
+        mainGuard = pid;
+    }
     string guardName = "", wantRole = "random";
     int ammo;
     float gx, gz, gyaw, gpitch, gtx, gtz, gtyaw, gtpitch, gphase, gspeed, shotCd, recoil;
@@ -359,6 +371,8 @@ public class Game : MonoBehaviour
         foreach (var f in fx) Destroy(f.tr.gameObject);
         fx.Clear();
         if (gv != null) { gv.Destroy(); gv = null; }
+        foreach (var o in others.Values) o.v.Destroy();
+        others.Clear();
         ring.gameObject.SetActive(false);
     }
 
@@ -638,7 +652,7 @@ public class Game : MonoBehaviour
                 foreach (var o in m["players"].Arr()) { var p = o.Obj(); lobby.Add((p["id"].I(), p["name"].S())); if (p["id"].I() == myId) myName = p["name"].S(); }
                 if (!nickEdited) nick = myName;
                 nPlayers = lobby.Count;
-                roomBots = m.ContainsKey("bots") ? m["bots"].I() : 0;
+                roomBots = m.ContainsKey("bots") ? m["bots"].I() : 0; roomGuards = m.ContainsKey("guards") ? m["guards"].I() : 1;
                 if (m["phase"].S() == "lobby" && myId != 0) { ClearRound(); phase = "lobby"; Show(Scr.Lobby); SetStage(); }
                 break;
             case "round":
@@ -652,11 +666,25 @@ public class Game : MonoBehaviour
                 foreach (var o in m["mates"].Arr()) { var a = o.Arr(); mates[a[0].I()] = a[1].S(); }
                 foreach (var o in m["crumbs"].Arr()) { var a = o.Arr(); AddCrumb(a[0].I(), a[1].F(), a[2].F()); }
                 {
-                    var hu = m["hu"].Arr();
-                    gx = gtx = hu[0].F(); gz = gtz = hu[1].F(); gyaw = gtyaw = hu[2].F(); gpitch = gtpitch = hu[3].F();
-                    ammo = m["ammo"].I(); guardName = m["guardName"].S(); shotCd = 0;
-                    gv = new GuardView(world);
-                    gv.Pose(gx, gz, gyaw, gpitch, 0, 0);
+                    var rows = m["gs"].Arr().Select(o => o.Arr()).ToList();
+                    mainGuard = IsGuard ? myId : (rows.Count > 0 ? rows[0][0].I() : 0);
+                    foreach (var hu in rows)
+                    {
+                        if (hu[0].I() == mainGuard)
+                        {
+                            gx = gtx = hu[1].F(); gz = gtz = hu[2].F(); gyaw = gtyaw = hu[3].F(); gpitch = gtpitch = hu[4].F();
+                            gv = new GuardView(world);
+                            gv.Pose(gx, gz, gyaw, gpitch, 0, 0);
+                        }
+                        else
+                        {
+                            var og = new OG { v = new GuardView(world), x = hu[1].F(), z = hu[2].F(), yaw = hu[3].F(), pitch = hu[4].F() };
+                            og.tx = og.x; og.tz = og.z; og.tyaw = og.yaw; og.tpitch = og.pitch;
+                            og.v.Pose(og.x, og.z, og.yaw, og.pitch, 0, 0);
+                            others[hu[0].I()] = og;
+                        }
+                    }
+                    ammo = m["ammo"].I(); guardName = string.Join(", ", m["guards"].Arr().Select(o => o.Arr()[1].S())); shotCd = 0; recoil = 0;
                     if (IsGuard) { alive = true; yaw = gyaw; pitch = -0.1f; }
                 }
                 if (m.Get("you") != null)
@@ -691,7 +719,16 @@ public class Game : MonoBehaviour
         timeLeft = m["time"].I(); left = m["left"].I(); cd = m["cd"].I();
         phase = cd > 0 ? "countdown" : "playing";
         ammo = m["ammo"].I();
-        { var hu = m["hu"].Arr(); gtx = hu[0].F(); gtz = hu[1].F(); gtyaw = hu[2].F(); gtpitch = hu[3].F(); }
+        {
+            var live = new HashSet<int>();
+            foreach (var row in m["gs"].Arr())
+            {
+                var hu = row.Arr(); int pid = hu[0].I(); live.Add(pid);
+                if (pid == mainGuard) { gtx = hu[1].F(); gtz = hu[2].F(); gtyaw = hu[3].F(); gtpitch = hu[4].F(); }
+                else if (others.TryGetValue(pid, out var og)) { og.tx = hu[1].F(); og.tz = hu[2].F(); og.tyaw = hu[3].F(); og.tpitch = hu[4].F(); }
+            }
+            foreach (var pid in others.Keys.Where(k => !live.Contains(k)).ToList()) { others[pid].v.Destroy(); others.Remove(pid); }     // 나간 경비
+        }
         foreach (var e in m["ev"].Arr()) OnEvent(e.Obj());
         seen.Clear();
         foreach (var o in m["b"].Arr())
@@ -723,9 +760,12 @@ public class Game : MonoBehaviour
                 var p = ev["p"].Arr(); var end = new Vector3(p[0].F(), p[1].F(), p[2].F());
                 int hit = ev["hit"].I(); string name = ev["name"].S();
                 if (hit != 0) Sfx(hitClip, end.x, end.z, 1.2f);
+                int shooter = ev.ContainsKey("g") ? ev["g"].I() : mainGuard, keepMain = mainGuard;
+                SwapMain(shooter);      // 쏜 경비 자리에서 효과를 낸다
                 var from = gv != null ? gv.Muzzle : new Vector3(gx, Shared.Eye, gz);
                 ShotFx(from, end);
-                if (hit == 0) { if (IsGuard) Say("빗나갔어요"); break; }
+                SwapMain(keepMain);
+                if (hit == 0) { if (IsGuard && shooter == myId) Say("빗나갔어요"); break; }
                 if (ev.ContainsKey("hurt"))      // 사람 비둘기는 한 발은 버틴다
                 {
                     Puff(end.x, end.y, end.z, new Color(0.85f, 0.85f, 0.87f), 14, 2.2f);
@@ -875,7 +915,7 @@ public class Game : MonoBehaviour
         flash.transform.position = from; flash.intensity = 30f;
         Sfx(bangClip, from.x, from.z, 2.2f);
         float dist = Vector3.Distance(cam.transform.position, from);
-        shake = Mathf.Max(shake, IsGuard ? 1f : Mathf.Max(0f, 0.6f - dist / 20f));
+        shake = Mathf.Max(shake, IsGuard && mainGuard == myId ? 1f : Mathf.Max(0f, 0.6f - dist / 20f));
         recoil = 1;
     }
 
@@ -964,6 +1004,18 @@ public class Game : MonoBehaviour
         if (inSim && iAmBird) StepMe(dt);
         bool iAmGuard = play && IsGuard;
         if (inSim && iAmGuard) StepGuard(dt);
+        foreach (var o in others.Values)
+        {
+            float k2 = Mathf.Min(1, dt * 12), ox2 = o.x, oz2 = o.z;
+            o.x = Mathf.Lerp(o.x, o.tx, k2); o.z = Mathf.Lerp(o.z, o.tz, k2);
+            o.yaw += Shared.AngDiff(o.tyaw, o.yaw) * k2; o.pitch = Mathf.Lerp(o.pitch, o.tpitch, k2);
+            o.speed = Mathf.Lerp(o.speed, phase == "result" ? 0 : Mathf.Sqrt((o.x - ox2) * (o.x - ox2) + (o.z - oz2) * (o.z - oz2)) / Mathf.Max(dt, 1e-4f), Mathf.Min(1, dt * 10));
+            o.recoil = Mathf.Max(0, o.recoil - dt * 7);
+            float oph2 = o.phase; o.phase += o.speed * dt * 3.2f;
+            if (o.speed > 0.6f && Mathf.Floor(o.phase / Mathf.PI) != Mathf.Floor(oph2 / Mathf.PI)) Sfx(stepClip, o.x, o.z, o.speed > 3f ? 1f : 0.7f);
+            o.v.Pose(o.x, o.z, o.yaw, o.pitch + o.recoil * 0.28f, o.speed, o.phase);
+            o.v.FirstPerson(false, 0);
+        }
         if (gv != null)
         {
             if (!iAmGuard)
@@ -1030,7 +1082,8 @@ public class Game : MonoBehaviour
             if (tap || Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.D) || Input.GetKeyDown(KeyCode.Space)) SpecNext(1);
             if (Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.A)) SpecNext(-1);
             var (_, sid) = specList[specI];
-            if (sid == 0)      // 경비가 보는 방향 그대로 어깨 너머에서 본다
+            if (sid < 0) SwapMain(-sid);
+            if (sid < 0)      // 경비가 보는 방향 그대로 어깨 너머에서 본다
             {
                 yaw = gyaw; pitch = gpitch;
                 var pivot = new Vector3(gx, 1.62f, gz) + new Vector3(Mathf.Cos(yaw), 0, -Mathf.Sin(yaw)) * 0.5f;
@@ -1080,7 +1133,7 @@ public class Game : MonoBehaviour
             autoRole = "";
             for (int i = 0; i < args.Length - 1; i++) { if (args[i] == "-autotest") autoRole = args[i + 1]; if (args[i] == "-shots") shotDir = args[i + 1]; }
             autoLong = args.Contains("-long"); fpv = args.Contains("-fpv"); autoResult = args.Contains("-result");
-            if (autoRole != "") { inName = "테스트"; inTitle = "점검용 방"; inServer = "localhost:3000"; formScr = Scr.Create; Shot("menu"); Connect("{\"t\":\"create\",\"name\":\"테스트\",\"title\":\"점검용 방\",\"max\":8,\"map\":\"rooftop\",\"bots\":5,\"role\":\"" + autoRole + "\"}"); }
+            if (autoRole != "") { inName = "테스트"; inTitle = "점검용 방"; inServer = "localhost:3000"; formScr = Scr.Create; Shot("menu"); Connect("{\"t\":\"create\",\"name\":\"테스트\",\"title\":\"점검용 방\",\"max\":8,\"map\":\"rooftop\",\"bots\":5,\"guards\":2,\"role\":\"" + autoRole + "\"}"); }
         }
         if (autoRole == "") return;
         if (scr == Scr.Lobby && autoT < 0 && hostId == myId)
@@ -1280,7 +1333,7 @@ public class Game : MonoBehaviour
     void CreateGui()
     {
         Input.imeCompositionMode = IMECompositionMode.On;
-        GUILayout.BeginArea(Card(500, 760));
+        GUILayout.BeginArea(Card(500, 800));
         GUILayout.Label("방 만들기", sTitle);
         Field("방 제목"); inTitle = GUILayout.TextField(inTitle, 20, sField);
         GUILayout.BeginHorizontal();
@@ -1288,6 +1341,14 @@ public class Game : MonoBehaviour
         GUILayout.Space(16);
         bots = Mathf.Min(bots, inMax - 1);
         Stepper("봇", ref bots, 0, inMax - 1);
+        GUILayout.EndHorizontal();
+        GUILayout.BeginHorizontal();
+        Stepper("경비 수", ref inGuards, 1, 3);
+        GUILayout.Space(16);
+        GUILayout.BeginVertical(GUILayout.Width(212));
+        GUILayout.Space(34);
+        GUILayout.Label("경비는 시작할 때 무작위로 뽑힙니다.\n총알은 경비들이 함께 씁니다.", sSub);
+        GUILayout.EndVertical();
         GUILayout.EndHorizontal();
         Field("제한시간");
         GUILayout.BeginHorizontal();
@@ -1301,7 +1362,6 @@ public class Game : MonoBehaviour
         if (GUILayout.Button(MapNames[inMap] + "  ▾", sDrop)) mapOpen = !mapOpen;
         var dropAt = GUILayoutUtility.GetLastRect();
         Field("내 닉네임"); inName = GUILayout.TextField(inName, 12, sField);
-        GUILayout.Label("경비는 시작할 때 무작위로 한 명이 뽑힙니다.", sSub);
         GUILayout.Space(14);
         GUILayout.BeginHorizontal();
         if (Back()) { mapOpen = false; Show(Scr.Menu); }
@@ -1310,7 +1370,7 @@ public class Game : MonoBehaviour
         if (GUILayout.Button(net == null ? "만들기" : "연결하는 중", sBtn))
         {
             mapOpen = false; formScr = Scr.Create;
-            Connect("{\"t\":\"create\",\"name\":" + MiniJson.Quote(inName) + ",\"title\":" + MiniJson.Quote(inTitle) + ",\"max\":" + inMax + ",\"time\":" + inTime + ",\"map\":\"" + MapIds[inMap] + "\",\"bots\":" + bots + "}");
+            Connect("{\"t\":\"create\",\"name\":" + MiniJson.Quote(inName) + ",\"title\":" + MiniJson.Quote(inTitle) + ",\"max\":" + inMax + ",\"time\":" + inTime + ",\"map\":\"" + MapIds[inMap] + "\",\"bots\":" + bots + ",\"guards\":" + inGuards + "}");
         }
         GUI.enabled = true;
         GUILayout.EndHorizontal();
@@ -1366,7 +1426,7 @@ public class Game : MonoBehaviour
         GUI.Box(l, GUIContent.none, sCard);
         GUILayout.BeginArea(new Rect(l.x + 26, l.y + 22, l.width - 52, l.height - 44));
         GUILayout.Label("<size=24><b>" + roomTitle + "</b></size>", sLabel);
-        GUILayout.Label(MapNames[0] + " · " + roomTime / 60 + "분 · 최대 " + roomMax + "명" + (roomBots > 0 ? " · 봇 " + roomBots + "명" : ""), sSub);
+        GUILayout.Label(MapNames[0] + " · " + roomTime / 60 + "분 · 최대 " + roomMax + "명 · 경비 " + roomGuards + "명" + (roomBots > 0 ? " · 봇 " + roomBots + "명" : ""), sSub);
         Field("입장번호");
         GUILayout.Label("<size=40><b><color=#c8f03c>" + code + "</color></b></size>", sLabel);
         Field("초대 링크");
@@ -1499,10 +1559,11 @@ public class Game : MonoBehaviour
             foreach (var c in crumbs.Values) if (c != null) Dot(c.transform.position.x, c.transform.position.z, 5, new Color(0.95f, 0.75f, 0.47f));
             foreach (var id in mates.Keys) if (id != birdId && birds.TryGetValue(id, out var mb)) Dot(mb.x, mb.z, 7, new Color(0.5f, 0.83f, 1f));
         }
+        if (IsGuard) foreach (var o in others.Values) Dot(o.x, o.z, 7, new Color(1f, 0.69f, 0.38f));     // 동료 경비
         float sx, sz, sh; bool has = true;
         if (PlayingBird) { sx = mx; sz = mz; sh = mh; }
         else if (IsGuard) { sx = gx; sz = gz; sh = yaw; }
-        else if (Watching && specList[specI].Item2 == 0) { sx = gx; sz = gz; sh = gyaw; }
+        else if (Watching && specList[specI].Item2 < 0) { sx = gx; sz = gz; sh = gyaw; }
         else if (Watching && birds.TryGetValue(specList[specI].Item2, out var wb)) { sx = wb.x; sz = wb.z; sh = wb.h; }
         else { sx = sz = sh = 0; has = false; }
         if (has)
@@ -1546,7 +1607,7 @@ public class Game : MonoBehaviour
         if (Watching)
         {
             var (wn, wid) = specList[specI];
-            GUI.Label(new Rect(W / 2 - 220, H - 150, 440, 42), "<b>" + wn + (wid == 0 ? " (경비)" : "") + "</b> 시점 · " + (touchUI ? "화면을 누르면" : "클릭하거나 ← → 로") + " 전환", sBox);
+            GUI.Label(new Rect(W / 2 - 220, H - 150, 440, 42), "<b>" + wn + (wid < 0 ? " (경비)" : "") + "</b> 시점 · " + (touchUI ? "화면을 누르면" : "클릭하거나 ← → 로") + " 전환", sBox);
         }
         int t = Mathf.Max(0, timeLeft);
         var big = new GUIStyle(sBox) { fontSize = 24 };
