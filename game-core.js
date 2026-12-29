@@ -13,6 +13,7 @@ const COUNTDOWN = 6;
 const LIVES = 3;            // 진짜 비둘기를 잘못 덮칠 수 있는 횟수
 const HUNGER_SECONDS = (typeof process !== 'undefined' && +process.env.HUNGER_SECONDS) || 75;   // 배가 가득 찬 상태에서 바닥까지 걸리는 시간  // 가득 찬 배가 비는 데 걸리는 시간
 const EAT_GAIN = 20;
+const RUN_HUNGER = 1.5;       // 빨리 걷는 동안 배고픔이 줄어드는 배수
 const AMMO_PER_PIGEON = 3;    // 경비의 총알 수 = 플레이어 비둘기 수 × 3
 const HITS_TO_CATCH = 2;     // 사람 비둘기가 잡히기까지 맞아야 하는 횟수
 const START_FULL = 70;
@@ -448,7 +449,7 @@ function tick(room) {
       // 수상함: 오래 가만히 있으면 오르고, 평범하게 지내면 서서히 내려간다 (봇이 참고)
       p.still += dt;
       p.susp = clamp01(p.susp + (p.still > 6 ? 0.05 : -0.025) * dt);
-      p.full -= (dt * 100) / HUNGER_SECONDS;
+      p.full -= ((dt * 100) / HUNGER_SECONDS) * (p.runUntil > Date.now() ? RUN_HUNGER : 1);   // 빨리 걸으면 배가 더 빨리 꺼진다
       if (p.full <= 0) {
         // 굶주림: 탈락 대신 날개를 펴고 사람처럼 걷게 된다 (먹으면 돌아온다)
         p.full = 0;
@@ -552,6 +553,7 @@ function onMessage(p, m) {
       p.lastPos = now;
       if (step > 3) break; // 순간이동 방지
       if (step > 0.01) p.still = 0;
+      if (step / gap > (BIRD.walk + BIRD.run) / 2 && b.hopT <= 0) p.runUntil = now + 450;      // 빨리 걷는 중
       if (step > BIRD.walk * gap * 1.5 && b.hopT <= 0) p.susp = clamp01(p.susp + 0.06); // 뛰어다니면 눈에 띈다
       const t = { x, z }; collide(t, BIRD.r);
       b.nx = t.x; b.nz = t.z; b.nh = h; b.nl = GLIDE_TICKS;
