@@ -343,7 +343,7 @@ function onMsg(m) {
       break;
     }
     case 'round': {
-      clearRound(); spec.list = []; spec.i = 0; S.hp = 2;
+      clearRound(); spec.list = []; spec.i = 0; S.hp = 2; $('who').innerHTML = '';
       Object.assign(S, { role: m.role, birdId: m.birdId, alive: m.role === 'pigeon' || m.role === 'guard', full: m.full, catches: 0, total: m.total, ammo: m.ammo, guardName: m.guardName, time: m.time, cd: Math.ceil(m.cd), phase: m.cd > 0 ? 'countdown' : 'playing' });
       for (const [id, x, z, h, v] of m.birds) addBird(id, x, z, h, v);
       for (const [id, x, z] of m.crumbs) addCrumb(id, x, z);
@@ -364,6 +364,16 @@ function onMsg(m) {
       break;
     }
     case 'me': S.full = m.full; S.catches = m.catches; if (m.hp !== undefined) S.hp = m.hp; break;
+    case 'who': {      // 왼쪽 참가자 현황
+      $('who').innerHTML = '';
+      const order = { g: 0, p: 1, x: 2, s: 3 }, label = { g: '경비', p: '비둘기', x: '잡힘', s: '관전' };
+      for (const [id, name, st] of [...m.list].sort((a, b) => order[a[2]] - order[b[2]])) {
+        const d = document.createElement('div'); if (id === S.myId) d.classList.add('me'); if (st === 'x') d.classList.add('out');
+        const b = document.createElement('b'); b.textContent = name; const i = document.createElement('i'); i.textContent = label[st];
+        d.append(b, i); $('who').append(d);
+      }
+      break;
+    }
     case 'spec': spec.list = m.list; if (spec.i >= spec.list.length) spec.i = 0; break;
     case 's': onSnap(m); break;
     case 'end': onEnd(m); break;

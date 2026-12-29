@@ -93,7 +93,7 @@ function startRound(room, nBots = 0, want = 'random') {
     room.players.set(p.id, p);
   }
   const ps = [...room.players.values()];
-  for (const p of ps) { p.specSent = null; p.hits = 0; }
+  for (const p of ps) { p.specSent = null; p.whoSent = null; p.hits = 0; }
   if (ps.length < 2) { removeBots(room); return; }
   room.birds = new Map();
   room.crumbs = new Map();
@@ -482,9 +482,12 @@ function tick(room) {
   room.events = [];
   // 관전자에게는 시점을 고를 수 있게 남아 있는 플레이어 명단을 보낸다 (바뀔 때만)
   const spec = JSON.stringify({ t: 'spec', list: [...room.players.values()].filter((q) => q.role === 'guard' || (q.role === 'pigeon' && q.alive)).map((q) => [q.name, q.role === 'guard' ? 0 : q.birdId]) });
+  // 참가자 현황: [번호, 이름, 상태] 상태는 g 경비, p 비둘기, x 잡힘, s 관전 (바뀔 때만 보낸다)
+  const who = JSON.stringify({ t: 'who', list: [...room.players.values()].map((q) => [q.id, q.name, q.role === 'guard' ? 'g' : q.role === 'pigeon' ? (q.alive ? 'p' : 'x') : 's']) });
   for (const p of room.players.values()) {
     if (p.ws.readyState !== 1) continue;
     p.ws.send(snap);
+    if (p.whoSent !== who) { p.whoSent = who; p.ws.send(who); }
     if (!(p.role === 'guard' || (p.role === 'pigeon' && p.alive)) && p.specSent !== spec) { p.specSent = spec; p.ws.send(spec); }
     if ((p.role === 'pigeon' && p.alive) || p.role === 'guard') p.ws.send(JSON.stringify({ t: 'me', hp: HITS_TO_CATCH - (p.hits || 0), full: Math.round(p.full), lives: p.lives, catches: p.catches }));
   }

@@ -100,6 +100,8 @@ public class Game : MonoBehaviour
     // 관전: 남아 있는 플레이어 명단(이름, 새 번호. 경비는 0)과 지금 보고 있는 사람
     readonly List<(string name, int id)> specList = new List<(string, int)>();
     int specI;
+    // 왼쪽 참가자 현황: 번호, 이름, 상태(g 경비, p 비둘기, x 잡힘, s 관전)
+    readonly List<(int id, string name, string st)> whoList = new List<(int, string, string)>();
     bool Watching => scr == Scr.Play && !PlayingBird && !IsGuard && specList.Count > 0;
     void SpecNext(int d) { if (specList.Count > 0) specI = (specI + d + specList.Count) % specList.Count; }
     // 비둘기 둘레를 마우스로 자유롭게 도는 카메라. 위로 올려다볼 수도 있다.
@@ -640,7 +642,7 @@ public class Game : MonoBehaviour
                 if (m["phase"].S() == "lobby" && myId != 0) { ClearRound(); phase = "lobby"; Show(Scr.Lobby); }
                 break;
             case "round":
-                ClearRound(); specList.Clear(); specI = 0; hp = 2;
+                ClearRound(); specList.Clear(); whoList.Clear(); specI = 0; hp = 2;
                 role = m["role"].S();
                 if (!touchUI && role != "spectator" && autoRole == "") Cursor.lockState = CursorLockMode.Locked; birdId = m["birdId"].I(); alive = role == "pigeon";
                 full = m["full"].F(); lives = m["lives"].I(); catches = 0; total = m["total"].I();
@@ -666,6 +668,11 @@ public class Game : MonoBehaviour
                 feed.Clear();
                 Show(Scr.Play);
                 Say(role == "pigeon" ? "경비 " + guardName + " 님에게 들키지 마세요" : IsGuard ? "사람이 조종하는 비둘기를 찾아 쏘세요" : "진행 중인 판을 구경합니다");
+                break;
+            case "who":
+                whoList.Clear();
+                foreach (var o in m["list"].Arr()) { var a = o.Arr(); whoList.Add((a[0].I(), a[1].S(), a[2].S())); }
+                whoList.Sort((x, y) => "gpxs".IndexOf(x.st).CompareTo("gpxs".IndexOf(y.st)));
                 break;
             case "spec":
                 specList.Clear();
@@ -1373,6 +1380,14 @@ public class Game : MonoBehaviour
         }
         if (touchUI && mine && (phase == "countdown" || phase == "playing")) TouchGui();
         GUI.Label(new Rect(insL + 16, 16, 110, 42), PlayingBird ? "비둘기" : IsGuard ? "경비" : "관전 중", sBox);
+        float wy = showFps ? 96 : 68;
+        foreach (var w in whoList)
+        {
+            string tag = w.st == "g" ? "경비" : w.st == "p" ? "비둘기" : w.st == "x" ? "<color=#ff6b6b>잡힘</color>" : "관전";
+            string nm = w.st == "x" ? "<color=#ffffff80>" + w.name + "</color>" : w.id == myId ? "<color=#c8f03c>" + w.name + "</color>" : w.name;
+            GUI.Label(new Rect(insL + 16, wy, 190, 32), "<size=13>" + nm + "  <color=#c8f03c>" + tag + "</color></size>", new GUIStyle(sBox) { alignment = TextAnchor.MiddleLeft, padding = new RectOffset(12, 8, 0, 0) });
+            wy += 36;
+        }
         if (Watching)
         {
             var (wn, wid) = specList[specI];
