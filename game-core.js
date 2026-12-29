@@ -137,7 +137,7 @@ function startRound(room, nBots = 0, want = 'random') {
     collide(guard.hu, HUNTER.r);
     guard.hb = guard.bot ? { shotT: Math.min(rand(9, 14), room.roundTime * 0.15), gap: (room.roundTime * 0.75) * gList.length / (pigeons.length + 3), target: 0, aim: 0, chase: 0, tx: 0, tz: 0, wt: 0 } : null;
   });
-  room.ammo = pigeons.length * AMMO_PER_PIGEON * gList.length;      // 경비 한 명당 비둘기 수의 3배. 경비들이 함께 쓴다
+  room.ammo = ps.length * AMMO_PER_PIGEON;      // 전체 인원(경비와 봇 포함)의 3배. 경비들이 함께 쓴다
   for (const p of pigeons) {
     Object.assign(p, { role: 'pigeon', alive: true, status: 'alive', by: '', full: START_FULL, lives: LIVES, catches: 0, lastHop: 0, lastCoo: 0, lastAtk: 0, susp: 0.12, still: 0 });
     p.birdId = mk(p.id, p.bot).id;
