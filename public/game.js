@@ -519,6 +519,12 @@ addEventListener('mousemove', (e) => {
 });
 const axis = () => ({ ix: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) + T.sx, iz: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0) + T.sy, run: keys.has('ShiftLeft') || keys.has('ShiftRight') || T.run });
 
+// 휴대폰에서 두 손가락 확대와 두 번 톡 확대를 막는다 (확대되면 이름표와 화면이 어긋난다)
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+let lastTap = 0;
+document.addEventListener('touchend', (e) => { const now = Date.now(); if (now - lastTap < 320 && !['INPUT', 'SELECT', 'BUTTON'].includes(e.target.tagName)) e.preventDefault(); lastTap = now; }, { passive: false });
+
 // ------------------------------------------------------------ 터치 조작
 // 왼쪽 절반을 누르면 그 자리에 조이스틱이 생기고, 오른쪽을 끌면 시점이 돈다. 버튼은 오른쪽 아래 한 줄.
 const TOUCH = matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('touch');
@@ -699,7 +705,7 @@ function stepStage(dt, time) {
   cam.updateMatrixWorld();
   for (const e of stage.list.values()) {
     tmp.set(e.b.x, 0.66, -e.b.z).project(cam);
-    e.el.style.left = (tmp.x * 0.5 + 0.5) * innerWidth + 'px'; e.el.style.top = (-tmp.y * 0.5 + 0.5) * innerHeight + 'px';
+    e.el.style.left = (tmp.x * 0.5 + 0.5) * 100 + '%'; e.el.style.top = (-tmp.y * 0.5 + 0.5) * 100 + '%';
   }
   return true;
 }
@@ -797,7 +803,7 @@ function frame(now) {
     tmp.set(b.x, 0.62 + 0.55 * b.starveA, -b.z).project(cam);
     const on = tmp.z < 1 && Math.abs(tmp.x) < 1.1 && Math.abs(tmp.y) < 1.1;
     m.el.style.display = on ? '' : 'none';
-    if (on) { m.el.style.left = (tmp.x * 0.5 + 0.5) * innerWidth + 'px'; m.el.style.top = (-tmp.y * 0.5 + 0.5) * innerHeight + 'px'; }
+    if (on) { m.el.style.left = (tmp.x * 0.5 + 0.5) * 100 + '%'; m.el.style.top = (-tmp.y * 0.5 + 0.5) * 100 + '%'; }
   }
   // HUD
   if (play) {
