@@ -13,6 +13,7 @@ const COUNTDOWN = 6;
 const LIVES = 3;            // 진짜 비둘기를 잘못 덮칠 수 있는 횟수
 const HUNGER_SECONDS = (typeof process !== 'undefined' && +process.env.HUNGER_SECONDS) || 75;   // 배가 가득 찬 상태에서 바닥까지 걸리는 시간  // 가득 찬 배가 비는 데 걸리는 시간
 const EAT_GAIN = 20;
+const RESULT_SECONDS = 60;    // 결과 화면에 머무는 시간. 방장이 재경기를 누르면 바로 다음 판으로 간다
 const RUN_HUNGER = 1.5;       // 빨리 걷는 동안 배고픔이 줄어드는 배수
 const AMMO_PER_PIGEON = 3;    // 경비의 총알 수 = 플레이어 비둘기 수 × 3
 const HITS_TO_CATCH = 2;     // 사람 비둘기가 잡히기까지 맞아야 하는 횟수
@@ -40,7 +41,7 @@ function removeBots(room) { for (const p of [...room.players.values()]) if (p.bo
 function alive(room) { return [...room.players.values()].filter((p) => p.role === 'pigeon' && p.alive); }
 function lobbyMsg(room) {
   return {
-    t: 'lobby', code: room.code, phase: room.phase, host: room.hostId, max: room.max, title: room.title, map: room.map, time: room.roundTime,
+    t: 'lobby', code: room.code, phase: room.phase, host: room.hostId, max: room.max, title: room.title, map: room.map, time: room.roundTime, bots: Math.max(0, Math.min(room.bots || 0, room.max - humans(room).length)),
     players: humans(room).map((p) => ({ id: p.id, name: p.name })),
   };
 }
@@ -156,7 +157,7 @@ function endRound(room, why) {
     removeBots(room);
     for (const p of room.players.values()) { p.role = 'none'; p.birdId = 0; }
     bcast(room, lobbyMsg(room));
-  }, 10000);
+  }, RESULT_SECONDS * 1000);
 }
 
 // ---------- 새 공통 동작 ----------
@@ -510,7 +511,10 @@ function onMessage(p, m) {
       const title = String(m.title || '').trim().slice(0, 20) || name + '의 방';
       const map = MAPS.includes(m.map) ? m.map : MAPS[0];
       const roundTime = ROUND_TIMES.includes(m.time | 0) ? m.time | 0 : 180;
-      r = { code, title, max, map, roundTime, players: new Map(), hostId: 0, phase: 'lobby', birds: new Map(), crumbs: new Map(), events: [], time: 0, total: 0, ammo: 0, guardId: 0, hu: { x: 0, z: 0, yaw: 0, pitch: 0 } };
+      // 봇 수와 방장 역할도 방을 만들 때 정해 둔다
+      const bots = Math.max(0, Math.min(max - 1, m.bots === undefined ? 0 : m.bots | 0));
+      const wantRole = ['guard', 'pigeon'].includes(m.role) ? m.role : 'random';
+      r = { code, title, max, map, roundTime, bots, wantRole, players: new Map(), hostId: 0, phase: 'lobby', birds: new Map(), crumbs: new Map(), events: [], time: 0, total: 0, ammo: 0, guardId: 0, hu: { x: 0, z: 0, yaw: 0, pitch: 0 } };
       r.timer = setInterval(() => tick(r), TICK * 1000);
       rooms.set(code, r);
     } else {
@@ -539,11 +543,21 @@ function onMessage(p, m) {
       bcast(room, lobbyMsg(room));
       break;
     }
+    case 'again':      // 결과 화면에서 방장이 재경기를 누름: 같은 설정으로 바로 다음 판
+      if (p.id === room.hostId && room.phase === 'result') {
+        clearTimeout(room.resultTimer);
+        room.phase = 'lobby';
+        removeBots(room);
+        for (const q of room.players.values()) { q.role = 'none'; q.birdId = 0; }
+        if (humans(room).length + room.bots < 2) bcast(room, lobbyMsg(room));
+        else startRound(room, room.bots, room.wantRole);
+      }
+      break;
     case 'start':
       if (p.id === room.hostId && room.phase === 'lobby') {
-        const nb = Math.max(0, Math.min(9, m.bots | 0));
+        const nb = Math.max(0, Math.min(9, (m.bots === undefined ? room.bots : m.bots) | 0));
         if (humans(room).length + nb < 2) send(p.ws, { t: 'err', msg: '2명 이상이어야 시작할 수 있어요. 봇을 추가해 보세요.' });
-        else startRound(room, nb, m.role);
+        else startRound(room, nb, m.role || room.wantRole);
       }
       break;
     case 'pos': {

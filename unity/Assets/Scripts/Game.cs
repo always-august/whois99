@@ -40,7 +40,8 @@ public class Game : MonoBehaviour
     // 방 만들기 / 방 찾기
     static readonly string[] MapIds = { "rooftop" }, MapNames = { "고층 빌딩 옥상" };
     string inTitle = "", roomTitle = "", pendingMsg = "", copied = "";
-    int inMax = 10, inMap, roomMax = 10, inTime = 180, roomTime = 180;
+    int inMax = 10, inMap, roomMax = 10, inTime = 180, roomTime = 180, roomBots;
+    bool goingHome;
     readonly Dictionary<int, string> mates = new Dictionary<int, string>();   // 같은 편 비둘기: 새 id → 이름
     string endSide = "";
     bool mapOpen;
@@ -480,18 +481,16 @@ public class Game : MonoBehaviour
         insL = sa.xMin / sc; insR = (Screen.width - sa.xMax) / sc;
         tbtns.Clear();
         float R = w - insR;
-        if (IsGuard)
+        // 오른쪽 아래에 한 줄로 늘어놓는다. 가장 자주 쓰는 버튼이 맨 오른쪽
+        var ids = IsGuard ? new[] { ("fire", "사격"), ("run", "달리기"), ("view", fpv ? "3인칭" : "1인칭") }
+                          : new[] { ("peck", "쪼기"), ("run", "빨리"), ("hop", "푸드덕"), ("coo", "구구") };
+        float bx = R - 24;
+        for (int i = 0; i < ids.Length; i++)
         {
-            tbtns.Add(new TBtn { id = "fire", label = "사격", r = new Rect(R - 195, 900 - 205, 165, 165) });
-            tbtns.Add(new TBtn { id = "run", label = "달리기", r = new Rect(R - 330, 900 - 135, 110, 110) });
-            tbtns.Add(new TBtn { id = "view", label = fpv ? "3인칭" : "1인칭", r = new Rect(R - 300, 900 - 260, 95, 95) });
-        }
-        else
-        {
-            tbtns.Add(new TBtn { id = "peck", label = "쪼기", r = new Rect(R - 185, 900 - 195, 155, 155) });
-            tbtns.Add(new TBtn { id = "run", label = "빨리", r = new Rect(R - 310, 900 - 125, 105, 105) });
-            tbtns.Add(new TBtn { id = "hop", label = "푸드덕", r = new Rect(R - 310, 900 - 255, 105, 105) });
-            tbtns.Add(new TBtn { id = "coo", label = "구구", r = new Rect(R - 175, 900 - 315, 95, 95) });
+            float sz = i == 0 ? 132 : 108;
+            bx -= sz;
+            tbtns.Add(new TBtn { id = ids[i].Item1, label = ids[i].Item2, r = new Rect(bx, 900 - 28 - sz, sz, sz) });
+            bx -= 14;
         }
     }
 
@@ -559,7 +558,7 @@ public class Game : MonoBehaviour
     void TouchGui()
     {
         var c0 = GUI.color;
-        var basePos = stickId >= 0 ? stickOrigin : new Vector2(insL + 170, H - 190);
+        var basePos = stickId >= 0 ? stickOrigin : new Vector2(insL + 300, H - 170);
         GUI.color = new Color(1, 1, 1, 0.28f);
         GUI.DrawTexture(new Rect(basePos.x - 100, basePos.y - 100, 200, 200), texCircle);
         GUI.color = new Color(1, 1, 1, 0.75f);
@@ -605,7 +604,8 @@ public class Game : MonoBehaviour
         if (net != null && net.Closed)
         {
             bool inRoomNow = myId != 0;
-            error = net.Error != null ? "서버에 연결하지 못했어요. 주소를 확인해 주세요." : (inRoomNow ? "서버 연결이 끊겼어요." : error);
+            error = net.Error != null ? "서버에 연결하지 못했어요. 주소를 확인해 주세요." : (inRoomNow ? (goingHome ? "" : "서버 연결이 끊겼어요.") : error);
+            goingHome = false;
             net = null; myId = 0; joinSent = false;
             if (inRoomNow) ClearRound();
             Show(inRoomNow ? Scr.Menu : formScr);
@@ -638,8 +638,8 @@ public class Game : MonoBehaviour
                 foreach (var o in m["players"].Arr()) { var p = o.Obj(); lobby.Add((p["id"].I(), p["name"].S())); if (p["id"].I() == myId) myName = p["name"].S(); }
                 if (!nickEdited) nick = myName;
                 nPlayers = lobby.Count;
-                if (hostId == myId && nPlayers == 1 && !botsTouched) { bots = 3; botsTouched = true; }
-                if (m["phase"].S() == "lobby" && myId != 0) { ClearRound(); phase = "lobby"; Show(Scr.Lobby); }
+                roomBots = m.ContainsKey("bots") ? m["bots"].I() : 0;
+                if (m["phase"].S() == "lobby" && myId != 0) { ClearRound(); phase = "lobby"; Show(Scr.Lobby); SetStage(); }
                 break;
             case "round":
                 ClearRound(); specList.Clear(); whoList.Clear(); specI = 0; hp = 2;
@@ -1017,7 +1017,8 @@ public class Game : MonoBehaviour
         }
 
         // 카메라
-        if (play && iAmBird)
+        if (StepStage(dt)) { }      // 대기실: 모여 있는 비둘기들을 비춘다
+        else if (play && iAmBird)
         {
             OrbitCam(mx, mz, dt);
         }
@@ -1070,6 +1071,7 @@ public class Game : MonoBehaviour
 
     // ---- 자동 점검: -autotest <guard|pigeon> -shots <폴더> 로 실행하면 봇과 한 판을 시작하고 화면을 저장한다
     string autoRole, shotDir; float autoT = -1; int autoShot, fireFrame; bool autoLong;
+    float autoLobby, autoEnd, autoBurn; bool autoLobbyShot, autoEndShot, autoResult;
     void AutoTest()
     {
         if (autoRole == null)
@@ -1077,11 +1079,22 @@ public class Game : MonoBehaviour
             var args = System.Environment.GetCommandLineArgs();
             autoRole = "";
             for (int i = 0; i < args.Length - 1; i++) { if (args[i] == "-autotest") autoRole = args[i + 1]; if (args[i] == "-shots") shotDir = args[i + 1]; }
-            autoLong = args.Contains("-long"); fpv = args.Contains("-fpv");
-            if (autoRole != "") { inName = "테스트"; inTitle = "점검용 방"; inServer = "localhost:3000"; formScr = Scr.Create; Shot("menu"); Connect("{\"t\":\"create\",\"name\":\"테스트\",\"title\":\"점검용 방\",\"max\":8,\"map\":\"rooftop\"}"); }
+            autoLong = args.Contains("-long"); fpv = args.Contains("-fpv"); autoResult = args.Contains("-result");
+            if (autoRole != "") { inName = "테스트"; inTitle = "점검용 방"; inServer = "localhost:3000"; formScr = Scr.Create; Shot("menu"); Connect("{\"t\":\"create\",\"name\":\"테스트\",\"title\":\"점검용 방\",\"max\":8,\"map\":\"rooftop\",\"bots\":5,\"role\":\"" + autoRole + "\"}"); }
         }
         if (autoRole == "") return;
-        if (scr == Scr.Lobby && autoT < 0 && hostId == myId) { autoT = 0; Shot("lobby"); Send("{\"t\":\"start\",\"bots\":5,\"role\":\"" + autoRole + "\"}"); }
+        if (scr == Scr.Lobby && autoT < 0 && hostId == myId)
+        {
+            autoLobby += Time.deltaTime;
+            if (autoLobby > 1.5f && !autoLobbyShot) { autoLobbyShot = true; Shot("lobby"); }
+            if (autoLobby > 2.2f) { autoT = 0; Send("{\"t\":\"start\"}"); }
+        }
+        if (scr == Scr.Result && autoT >= 0)      // 결과 화면까지 찍고 끝낸다
+        {
+            autoEnd += Time.deltaTime;
+            if (autoEnd > 1f && !autoEndShot) { autoEndShot = true; Shot("result"); }
+            if (autoEnd > 2f) Application.Quit();
+        }
         if (autoT < 0 || scr != Scr.Play) return;
         autoT += Time.deltaTime;
         if (IsGuard) { yaw = 0.9f + Mathf.Sin(autoT * 0.5f) * 0.5f; pitch = -0.22f; }
@@ -1089,7 +1102,8 @@ public class Game : MonoBehaviour
         float[] at = { 2f, 8f, 11f, autoLong ? 26f : 14f };
         if (autoShot < at.Length && autoT > at[autoShot]) { Shot("play" + autoShot); autoShot++; if (IsGuard && autoShot == 3) { GuardShoot(); fireFrame = Time.frameCount + 4; } }
         if (fireFrame > 0 && Time.frameCount >= fireFrame && recoil > 0) { Shot("fire"); fireFrame = 0; }
-        if (autoT > (autoLong ? 28f : 16f))
+        if (autoResult && IsGuard && autoT > 12f && (autoBurn += Time.deltaTime) > 1.5f) { autoBurn = 0; GuardShoot(); }
+        if (autoT > (autoResult ? 70f : autoLong ? 28f : 16f))
         {
             if (shotDir != null) System.IO.File.WriteAllText(System.IO.Path.Combine(shotDir, autoRole + "_fps.txt"),
                 "min " + fpsMin.ToString("0.0") + " avg " + (fpsSum / Mathf.Max(1, fpsN)).ToString("0.0") + " quality " + quality + " res " + Screen.width + "x" + Screen.height + " touch " + touchUI);
@@ -1101,7 +1115,7 @@ public class Game : MonoBehaviour
     // ============================================================ UI (IMGUI)
     static readonly Color cText = new Color(0.96f, 0.96f, 0.97f), cSub = new Color(0.64f, 0.66f, 0.70f), cAccent = new Color(0.78f, 0.94f, 0.24f), cAccentInk = new Color(0.08f, 0.10f, 0.02f), cRed = new Color(1f, 0.42f, 0.34f);
     Texture2D texPanel, texFieldBg, texAccent, texBarBg, texBar, texBarRed, texWhite;
-    GUIStyle sSub, sH, sPill, sTag, sBtnOn, sRule;
+    GUIStyle sSub, sH, sPill, sTag, sTagDark, sBtnOn, sRule;
 
     // 선형 색공간 프로젝트에서는 IMGUI 텍스처 색이 밝게 떠 보이므로 미리 보정한다
     static Color Fix(Color c) { var l = c.linear; l.a = c.a; return l; }
@@ -1121,6 +1135,24 @@ public class Game : MonoBehaviour
         t.Apply();
         return t;
     }
+    // 패널 배경: 위는 남색, 아래는 청록으로 흐르는 그러데이션에 밝은 테두리
+    Texture2D Panel(int r, float alpha)
+    {
+        int w = r * 2 + 2, h = r * 2 + 34;
+        Color top = Fix(new Color(0.19f, 0.25f, 0.52f)), bot = Fix(new Color(0.08f, 0.2f, 0.27f)), rim = Fix(new Color(0.67f, 0.78f, 1f));
+        var t = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+        {
+            float dx = Mathf.Max(0, Mathf.Max(r - x - 0.5f, x + 0.5f - (w - r))), dy = Mathf.Max(0, Mathf.Max(r - y - 0.5f, y + 0.5f - (h - r)));
+            float dist = r - Mathf.Sqrt(dx * dx + dy * dy);
+            float edge = Mathf.Min(dist, Mathf.Min(Mathf.Min(x + 0.5f, w - x - 0.5f), Mathf.Min(y + 0.5f, h - y - 0.5f)));
+            var c = Color.Lerp(bot, top, y / (h - 1f));
+            c = Color.Lerp(c, rim, Mathf.Clamp01(1.6f - edge) * 0.45f);
+            t.SetPixel(x, y, new Color(c.r, c.g, c.b, alpha * Mathf.Clamp01(dist + 0.5f)));
+        }
+        t.Apply();
+        return t;
+    }
     GUIStyle Bg(GUIStyle s, Texture2D t, int r, Color text)
     {
         s.normal.background = s.hover.background = s.active.background = s.focused.background = t;
@@ -1132,7 +1164,7 @@ public class Game : MonoBehaviour
     void Styles()
     {
         if (sLabel != null) return;
-        texPanel = Round(new Color(0.067f, 0.075f, 0.094f, 0.94f), 18);
+        texPanel = Panel(18, 0.93f);
         texFieldBg = Round(new Color(1f, 1f, 1f, 0.12f), 12);
         texAccent = Round(cAccent, 12);
         texBarBg = Round(new Color(1f, 1f, 1f, 0.16f), 4); texBar = Round(cAccent, 4); texBarRed = Round(cRed, 4);
@@ -1149,7 +1181,7 @@ public class Game : MonoBehaviour
         sBig = new GUIStyle(sLabel) { fontSize = 128, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
         sCard = Bg(new GUIStyle(), texPanel, 18, cText);
         sRule = Bg(new GUIStyle { padding = new RectOffset(16, 16, 12, 12), margin = new RectOffset(0, 0, 0, 10) }, Round(new Color(1f, 1f, 1f, 0.07f), 14), 14, cText);
-        sBox = Bg(new GUIStyle { font = font, fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(16, 16, 8, 8), richText = true }, Round(new Color(0.067f, 0.075f, 0.094f, 0.9f), 14), 14, cText);
+        sBox = Bg(new GUIStyle { font = font, fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(16, 16, 8, 8), richText = true }, Panel(14, 0.9f), 14, cText);
         sBtn = Bg(new GUIStyle { font = font, fontSize = 17, fontStyle = FontStyle.Bold, fixedHeight = 48, alignment = TextAnchor.MiddleCenter, margin = new RectOffset(0, 0, 5, 5), padding = new RectOffset(14, 14, 4, 4) }, texAccent, 12, cAccentInk);
         sBtn.active.background = Round(new Color(0.66f, 0.82f, 0.16f), 12);
         sBtn2 = Bg(new GUIStyle(sBtn), texFieldBg, 12, cText);
@@ -1160,6 +1192,7 @@ public class Game : MonoBehaviour
         sField.focused.background = Round(new Color(1f, 1f, 1f, 0.16f), 12);
         sCode = new GUIStyle(sField) { fontSize = 32, fixedHeight = 64, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
         sPill = Bg(new GUIStyle { font = font, fontSize = 15, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(16, 16, 6, 6) }, Round(cAccent, 17), 17, cAccentInk);
+        sTagDark = Bg(new GUIStyle { font = font, fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(9, 9, 3, 3) }, Panel(11, 0.9f), 11, Color.white);
         sTag = Bg(new GUIStyle { font = font, fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(9, 9, 3, 3) }, Round(cAccent, 11), 11, cAccentInk);
         sTouch = new GUIStyle(sLabel) { alignment = TextAnchor.MiddleCenter, fontSize = 20, fontStyle = FontStyle.Bold };
         texCircle = new Texture2D(96, 96, TextureFormat.RGBA32, false);
@@ -1201,33 +1234,60 @@ public class Game : MonoBehaviour
     void ErrorLine() { if (error != "") GUILayout.Label("<color=#ff6b57>" + error + "</color>", sSub); }
     bool Back() { return GUILayout.Button("뒤로", sBtn2, GUILayout.Width(110)); }
 
-    // 첫 화면: 방 만들기 / 방 찾기
+    void Rule(string title, string body, string keys)
+    {
+        GUILayout.BeginVertical(sRule);
+        GUILayout.Label(title, sH);
+        GUILayout.Label(body, sSub);
+        if (keys != "" && !touchUI) GUILayout.Label(keys, sSub);
+        GUILayout.EndVertical();
+    }
+
+    // 첫 화면: 방 만들기 / 방 찾기, 오른쪽에 게임 방법
     void MenuGui()
     {
         Input.imeCompositionMode = IMECompositionMode.On;
-        GUILayout.BeginArea(Card(440, 470));
+        var a = Card(860, 480);
+        GUILayout.BeginArea(new Rect(a.x, a.y, 330, a.height));
         GUILayout.Label("누구<color=#c8f03c>구구</color>", sTitle);
         GUILayout.Label("비둘기 떼에 숨어 경비를 따돌리세요.", sSub);
-        Field("이름"); inName = GUILayout.TextField(inName, 12, sField);
         Field("서버 주소"); inServer = GUILayout.TextField(inServer, 60, sField);
         GUILayout.Space(14);
         if (GUILayout.Button("방 만들기", sBtn)) { error = ""; Show(Scr.Create); }
         if (GUILayout.Button("방 찾기", sBtn2)) { error = ""; Show(Scr.Find); }
         ErrorLine();
         GUILayout.EndArea();
+        GUILayout.BeginArea(new Rect(a.x + 362, a.y, a.width - 362, a.height));
+        Rule("비둘기", "진짜 비둘기 틈에 숨어서 제한시간을 버티면 이깁니다. 같은 편은 머리 위 이름표로 알아볼 수 있어요.", "WASD 걷기 · Shift 빨리 걷기 · E 쪼기 · Space 푸드덕 · Q 구구");
+        Rule("경비", "제한시간 안에 사람 비둘기를 전부 잡아야 이깁니다. 총알은 플레이어 비둘기 수의 3배이고, 플레이어 비둘기는 두 발을 맞혀야 잡힙니다.", "WASD 이동 · Shift 달리기 · 클릭 사격 · V 1인칭 전환");
+        Rule("배고픔", "배가 비면 몸이 길어지고 사람처럼 걸어서 금방 들킵니다. 빨리 걸으면 배가 1.5배 빨리 꺼집니다. 식빵은 여기저기 생기니 틈틈이 쪼아 먹으세요.", "");
+        GUILayout.EndArea();
     }
 
+    void Stepper(string label, ref int v, int lo, int hi)
+    {
+        GUILayout.BeginVertical();
+        Field(label);
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("-", sBtn2, GUILayout.Width(52))) v = Mathf.Max(lo, v - 1);
+        GUILayout.Label("<size=20><b>" + v + "명</b></size>", sCenter, GUILayout.Height(52));
+        if (GUILayout.Button("+", sBtn2, GUILayout.Width(52))) v = Mathf.Min(hi, v + 1);
+        GUILayout.EndHorizontal();
+        GUILayout.EndVertical();
+    }
+
+    // 방 만들기: 방 설정을 여기서 모두 정한다 (인원, 봇, 제한시간, 맵, 내 닉네임과 역할)
     void CreateGui()
     {
         Input.imeCompositionMode = IMECompositionMode.On;
-        GUILayout.BeginArea(Card(440, 600));
+        GUILayout.BeginArea(Card(500, 760));
         GUILayout.Label("방 만들기", sTitle);
         Field("방 제목"); inTitle = GUILayout.TextField(inTitle, 20, sField);
-        Field("인원");
         GUILayout.BeginHorizontal();
-        if (GUILayout.Button("-", sBtn2, GUILayout.Width(60))) inMax = Mathf.Max(2, inMax - 1);
-        GUILayout.Label("<size=22><b>" + inMax + "명</b></size>", sCenter, GUILayout.Height(52));
-        if (GUILayout.Button("+", sBtn2, GUILayout.Width(60))) inMax = Mathf.Min(10, inMax + 1);
+        Stepper("인원", ref inMax, 2, 10);
+        GUILayout.Space(16);
+        bots = Mathf.Min(bots, inMax - 1);
+        Stepper("봇", ref bots, 0, inMax - 1);
         GUILayout.EndHorizontal();
         Field("제한시간");
         GUILayout.BeginHorizontal();
@@ -1240,6 +1300,17 @@ public class Game : MonoBehaviour
         Field("맵");
         if (GUILayout.Button(MapNames[inMap] + "  ▾", sDrop)) mapOpen = !mapOpen;
         var dropAt = GUILayoutUtility.GetLastRect();
+        GUILayout.BeginHorizontal();
+        GUILayout.BeginVertical();
+        Field("내 닉네임"); inName = GUILayout.TextField(inName, 12, sField, GUILayout.Width(214));
+        GUILayout.EndVertical();
+        GUILayout.Space(12);
+        GUILayout.BeginVertical();
+        Field("내 역할");
+        if (GUILayout.Button(wantRole == "random" ? "아무거나" : wantRole == "guard" ? "경비" : "비둘기", sBtn2))
+            wantRole = wantRole == "random" ? "guard" : wantRole == "guard" ? "pigeon" : "random";
+        GUILayout.EndVertical();
+        GUILayout.EndHorizontal();
         GUILayout.Space(14);
         GUILayout.BeginHorizontal();
         if (Back()) { mapOpen = false; Show(Scr.Menu); }
@@ -1248,7 +1319,7 @@ public class Game : MonoBehaviour
         if (GUILayout.Button(net == null ? "만들기" : "연결하는 중", sBtn))
         {
             mapOpen = false; formScr = Scr.Create;
-            Connect("{\"t\":\"create\",\"name\":" + MiniJson.Quote(inName) + ",\"title\":" + MiniJson.Quote(inTitle) + ",\"max\":" + inMax + ",\"time\":" + inTime + ",\"map\":\"" + MapIds[inMap] + "\"}");
+            Connect("{\"t\":\"create\",\"name\":" + MiniJson.Quote(inName) + ",\"title\":" + MiniJson.Quote(inTitle) + ",\"max\":" + inMax + ",\"time\":" + inTime + ",\"map\":\"" + MapIds[inMap] + "\",\"bots\":" + bots + ",\"role\":\"" + wantRole + "\"}");
         }
         GUI.enabled = true;
         GUILayout.EndHorizontal();
@@ -1267,9 +1338,9 @@ public class Game : MonoBehaviour
 
     void FindGui()
     {
-        GUILayout.BeginArea(Card(440, 360));
+        GUILayout.BeginArea(Card(440, 380));
         GUILayout.Label("방 찾기", sTitle);
-        GUILayout.Label("친구에게 받은 입장번호 6자리를 입력하세요.", sSub);
+        GUILayout.Label("친구에게 받은 입장번호 6자리를 입력하세요.\n닉네임은 들어가서 정할 수 있어요.", sSub);
         Field("입장번호");
         inRoom = new string(GUILayout.TextField(inRoom, 6, sCode).Where(char.IsDigit).ToArray());
         GUILayout.Space(14);
@@ -1288,21 +1359,23 @@ public class Game : MonoBehaviour
         GUILayout.EndArea();
     }
 
-    void Rule(string title, string body, string keys)
-    {
-        GUILayout.BeginVertical(sRule);
-        GUILayout.Label(title, sH);
-        GUILayout.Label(body, sSub);
-        if (keys != "" && !touchUI) GUILayout.Label(keys, sSub);
-        GUILayout.EndVertical();
-    }
-
+    // 대기실: 왼쪽에 방 정보, 오른쪽에 참가자 목록. 가운데에는 참가자 비둘기들이 모여 있다.
     void LobbyGui()
     {
-        var a = Card(860, 660);
-        GUILayout.BeginArea(new Rect(a.x, a.y, 330, a.height));
-        GUILayout.Label("<size=26><b>" + roomTitle + "</b></size>", sLabel);
-        GUILayout.Label(MapNames[0] + " · " + roomTime / 60 + "분 · 최대 " + roomMax + "명", sSub);
+        float sc = Screen.height / 900f;
+        foreach (var e in stageList.Values)      // 비둘기 머리 위 닉네임
+        {
+            var sp = cam.WorldToScreenPoint(new Vector3(e.b.x, 0.66f, e.b.z));
+            if (sp.z < 0) continue;
+            var st = e.me ? sTag : sTagDark;
+            var size = st.CalcSize(new GUIContent(e.name));
+            GUI.Label(new Rect(sp.x / sc - size.x / 2, (Screen.height - sp.y) / sc - size.y, size.x, size.y), e.name, st);
+        }
+        var l = new Rect(insL + 24, 24, 360, hostId == myId ? 520 : 500);
+        GUI.Box(l, GUIContent.none, sCard);
+        GUILayout.BeginArea(new Rect(l.x + 26, l.y + 22, l.width - 52, l.height - 44));
+        GUILayout.Label("<size=24><b>" + roomTitle + "</b></size>", sLabel);
+        GUILayout.Label(MapNames[0] + " · " + roomTime / 60 + "분 · 최대 " + roomMax + "명" + (roomBots > 0 ? " · 봇 " + roomBots + "명" : ""), sSub);
         Field("입장번호");
         GUILayout.Label("<size=40><b><color=#c8f03c>" + code + "</color></b></size>", sLabel);
         Field("초대 링크");
@@ -1318,45 +1391,135 @@ public class Game : MonoBehaviour
         string nn = GUILayout.TextField(nick, 12, sField);
         if (nn != nick) { nick = nn; nickEdited = true; }
         GUILayout.Space(8);
-        if (GUILayout.Button("변경", sBtn2, GUILayout.Width(96)) && nick.Trim() != "")
+        if (GUILayout.Button("변경", sBtn2, GUILayout.Width(84)) && nick.Trim() != "")
         {
             Send("{\"t\":\"name\",\"name\":" + MiniJson.Quote(nick.Trim()) + "}");
             inName = nick.Trim(); PlayerPrefs.SetString("name", inName); nickEdited = false; GUI.FocusControl(null);
         }
         GUILayout.EndHorizontal();
-        Field("참가자 " + lobby.Count + " / " + roomMax);
-        foreach (var p in lobby)
-        {
-            string tag = (p.id == hostId ? "방장" : "") + (p.id == hostId && p.id == myId ? " · " : "") + (p.id == myId ? "나" : "");
-            GUILayout.Label(p.name + (tag != "" ? "  <size=13><color=#c8f03c>" + tag + "</color></size>" : ""), sLabel);
-        }
-        GUILayout.FlexibleSpace();
+        GUILayout.Space(10);
         if (hostId == myId)
         {
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("봇  <b>" + bots + "명</b>", sLabel, GUILayout.Width(120), GUILayout.Height(52));
-            if (GUILayout.Button("-", sBtn2, GUILayout.Width(56))) { bots = Mathf.Max(0, bots - 1); botsTouched = true; }
-            GUILayout.Space(6);
-            if (GUILayout.Button("+", sBtn2, GUILayout.Width(56))) { bots = Mathf.Min(roomMax - nPlayers, bots + 1); botsTouched = true; }
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("내 역할", sLabel, GUILayout.Width(120), GUILayout.Height(52));
-            if (GUILayout.Button(wantRole == "random" ? "아무거나" : wantRole == "guard" ? "경비" : "비둘기", sBtn2))
-                wantRole = wantRole == "random" ? "guard" : wantRole == "guard" ? "pigeon" : "random";
-            GUILayout.EndHorizontal();
-            GUI.enabled = nPlayers + bots >= 2;
-            if (GUILayout.Button("시작", sBtn)) Send("{\"t\":\"start\",\"bots\":" + bots + ",\"role\":\"" + wantRole + "\"}");
+            GUI.enabled = nPlayers + roomBots >= 2;
+            if (GUILayout.Button("시작", sBtn)) Send("{\"t\":\"start\"}");
             GUI.enabled = true;
-            if (nPlayers + bots < 2) GUILayout.Label("혼자 하려면 봇을 넣어 주세요.", sSub);
+            if (nPlayers + roomBots < 2) GUILayout.Label("두 명 이상이어야 시작할 수 있어요.", sSub);
         }
         else GUILayout.Label("방장이 시작하면 바로 들어갑니다.", sSub);
         ErrorLine();
         GUILayout.EndArea();
-        GUILayout.BeginArea(new Rect(a.x + 362, a.y, a.width - 362, a.height));
-        Rule("비둘기", "진짜 비둘기 틈에 숨어서 제한시간을 버티면 이깁니다. 같은 편은 머리 위 이름표로 알아볼 수 있어요.", "WASD 걷기 · Shift 빨리 걷기 · E 쪼기 · Space 푸드덕 · Q 구구");
-        Rule("경비", "제한시간 안에 사람 비둘기를 전부 잡아야 이깁니다. 총알은 플레이어 비둘기 수의 3배이고, 플레이어 비둘기는 두 발을 맞혀야 잡힙니다.", "WASD 이동 · Shift 달리기 · 클릭 사격 · V 1인칭 전환");
-        Rule("배고픔", "배가 비면 몸이 길어지고 사람처럼 걸어서 금방 들킵니다. 빨리 걸으면 배가 1.5배 빨리 꺼집니다. 식빵은 여기저기 생기니 틈틈이 쪼아 먹으세요.", "");
+        // 참가자 목록은 따로 떼어 오른쪽에 둔다
+        var r = new Rect(W - insR - 24 - 300, 24, 300, 74 + lobby.Count * 40);
+        GUI.Box(r, GUIContent.none, sCard);
+        GUILayout.BeginArea(new Rect(r.x + 22, r.y + 18, r.width - 44, r.height - 36));
+        GUILayout.Label("<b>참가자 " + lobby.Count + " / " + roomMax + "</b>", sLabel);
+        foreach (var p in lobby)
+        {
+            string tag = (p.id == hostId ? "방장" : "") + (p.id == hostId && p.id == myId ? " · " : "") + (p.id == myId ? "나" : "");
+            GUILayout.BeginHorizontal(sRule, GUILayout.Height(34));
+            GUILayout.Label(p.name, sLabel);
+            GUILayout.FlexibleSpace();
+            if (tag != "") GUILayout.Label("<size=13><color=#c8f03c>" + tag + "</color></size>", sLabel);
+            GUILayout.EndHorizontal();
+        }
         GUILayout.EndArea();
+    }
+
+    // ============================================================ 대기실 연출
+    // 참가자마다 비둘기 한 마리가 옥상에 모여 서 있고, 머리 위에 닉네임이 뜬다.
+    class StageBird { public Bird b; public string name; public bool me; public float nextPeck; }
+    readonly Dictionary<string, StageBird> stageList = new Dictionary<string, StageBird>();
+    bool stageFound; float stX, stZ, stA;
+    void FindStage()
+    {
+        stageFound = true; stX = 0; stZ = 0; stA = 0;
+        bool Clear(float x, float z) { float cx = x, cz = z; Shared.Collide(ref cx, ref cz, 0.4f); return Mathf.Abs(cx - x) + Mathf.Abs(cz - z) < 0.001f; }
+        var cands = new List<Vector2>();
+        for (float x = -15; x <= 15; x += 1.5f) for (float z = -15; z <= 15; z += 1.5f) cands.Add(new Vector2(x, z));
+        cands.Sort((p, q) => p.magnitude.CompareTo(q.magnitude));
+        foreach (var c in cands)
+            foreach (float a in new[] { 0f, Mathf.PI / 2, Mathf.PI, -Mathf.PI / 2 })
+            {
+                float fx = Mathf.Sin(a), fz = Mathf.Cos(a), px = Mathf.Cos(a), pz = -Mathf.Sin(a);
+                bool ok = true;
+                for (float u = -2; u <= 2 && ok; u += 0.5f) for (float v = -1; v <= 5 && ok; v += 0.5f) ok = Clear(c.x + px * u + fx * v, c.y + pz * u + fz * v);
+                if (ok) { stX = c.x; stZ = c.y; stA = a; return; }
+            }
+    }
+    void SetStage()
+    {
+        if (!stageFound) FindStage();
+        var want = new List<(string key, string name, bool me, int variant)>();
+        foreach (var p in lobby) want.Add(("p" + p.id, p.name, p.id == myId, p.id));
+        for (int i = 0; i < roomBots; i++) want.Add(("b" + i, "봇", false, i + 3));
+        foreach (var k in stageList.Keys.ToList())
+            if (!want.Any(w => w.key == k)) { stageList[k].b.v.Destroy(); stageList.Remove(k); }
+        float fx = Mathf.Sin(stA), fz = Mathf.Cos(stA), px = Mathf.Cos(stA), pz = -Mathf.Sin(stA);
+        int n = want.Count, per = Mathf.CeilToInt(n / (n > 6 ? 2f : 1f));
+        for (int i = 0; i < n; i++)
+        {
+            var w = want[i];
+            if (!stageList.TryGetValue(w.key, out var e))
+            {
+                e = new StageBird { b = new Bird { v = new BirdView(w.variant % 6, world), phase = Random.value * 9f }, nextPeck = 1 + Random.value * 4 };
+                stageList[w.key] = e;
+            }
+            int row = i / per, col = i % per, cnt = Mathf.Min(per, n - row * per);
+            float u = (col - (cnt - 1) / 2f) * 0.66f + (row > 0 ? 0.33f : 0), v = -row * 0.75f;
+            e.b.x = stX + px * u + fx * v; e.b.z = stZ + pz * u + fz * v; e.b.h = stA + Mathf.Sin(i * 2.4f) * 0.35f;
+            e.name = w.name; e.me = w.me;
+        }
+    }
+    void ClearStage() { foreach (var e in stageList.Values) e.b.v.Destroy(); stageList.Clear(); }
+    // 대기실에서 매 프레임 호출. 비둘기를 움직이고 카메라를 맞춘다. 대기실이 아니면 false.
+    bool StepStage(float dt)
+    {
+        if (scr != Scr.Lobby) { if (stageList.Count > 0) ClearStage(); return false; }
+        if (!stageFound) return false;
+        foreach (var e in stageList.Values)
+        {
+            var b = e.b;
+            e.nextPeck -= dt;
+            if (e.nextPeck <= 0) { b.peck = !b.peck; e.nextPeck = b.peck ? 0.45f : 1.5f + Random.value * 5f; if (!b.peck && Random.value < 0.25f) b.hop = 0; }
+            if (b.hop >= 0) { b.hop += dt; if (b.hop >= Shared.HopTime) b.hop = -1; }
+            Animate(b, dt);
+        }
+        float fx = Mathf.Sin(stA), fz = Mathf.Cos(stA), d = stageList.Count > 6 ? 4.6f : 3.8f;
+        cam.transform.position = new Vector3(stX + fx * d, 1.05f, stZ + fz * d);
+        cam.transform.LookAt(new Vector3(stX, 0.45f, stZ));
+        return true;
+    }
+
+    // 미니맵: 왼쪽 아래. 옥상 구조물과 내 위치, 같은 편 비둘기, 식빵(비둘기만). 경비와 진짜 비둘기는 표시하지 않는다.
+    void MiniMap()
+    {
+        float size = touchUI ? 130 : 176;
+        var r = new Rect(insL + 16, H - 16 - size, size, size);
+        GUI.Box(r, GUIContent.none, sCard);
+        float half = Shared.Half, k = (size - 16) / (half * 2), cx = r.x + size / 2, cy = r.y + size / 2;
+        var c0 = GUI.color;
+        GUI.color = new Color(1, 1, 1, 0.1f);
+        GUI.DrawTexture(new Rect(cx - half * k, cy - half * k, half * 2 * k, half * 2 * k), texWhite);
+        GUI.color = new Color(0.75f, 0.83f, 1f, 0.4f);
+        foreach (var o in Shared.Obstacles) GUI.DrawTexture(new Rect(cx + (o.x - o.w / 2) * k, cy - (o.z + o.d / 2) * k, o.w * k, o.d * k), texWhite);
+        void Dot(float x, float z, float d, Color c) { GUI.color = c; GUI.DrawTexture(new Rect(cx + x * k - d / 2, cy - z * k - d / 2, d, d), texCircle); }
+        if (role != "guard")
+        {
+            foreach (var c in crumbs.Values) if (c != null) Dot(c.transform.position.x, c.transform.position.z, 5, new Color(0.95f, 0.75f, 0.47f));
+            foreach (var id in mates.Keys) if (id != birdId && birds.TryGetValue(id, out var mb)) Dot(mb.x, mb.z, 7, new Color(0.5f, 0.83f, 1f));
+        }
+        float sx, sz, sh; bool has = true;
+        if (PlayingBird) { sx = mx; sz = mz; sh = mh; }
+        else if (IsGuard) { sx = gx; sz = gz; sh = yaw; }
+        else if (Watching && specList[specI].Item2 == 0) { sx = gx; sz = gz; sh = gyaw; }
+        else if (Watching && birds.TryGetValue(specList[specI].Item2, out var wb)) { sx = wb.x; sz = wb.z; sh = wb.h; }
+        else { sx = sz = sh = 0; has = false; }
+        if (has)
+        {
+            Dot(sx + Mathf.Sin(sh) * 5f / k, sz + Mathf.Cos(sh) * 5f / k, 7, Color.white);
+            Dot(sx, sz, 12, new Color(0.78f, 0.94f, 0.24f));
+        }
+        GUI.color = c0;
     }
 
     void Pill(Rect r, string text, GUIStyle st) { GUI.Label(r, text, st); }
@@ -1379,6 +1542,7 @@ public class Game : MonoBehaviour
             }
         }
         if (touchUI && mine && (phase == "countdown" || phase == "playing")) TouchGui();
+        MiniMap();
         GUI.Label(new Rect(insL + 16, 16, 110, 42), PlayingBird ? "비둘기" : IsGuard ? "경비" : "관전 중", sBox);
         float wy = showFps ? 96 : 68;
         foreach (var w in whoList)
@@ -1422,14 +1586,14 @@ public class Game : MonoBehaviour
             }
             Gauge(br.x + 18, "체력", hp / 2f, hp <= 1 ? texBarRed : texBar);
             Gauge(br.x + 18 + gw + 16, "배고픔", full / 100f, low ? texBarRed : texBar);
-            if (!touchUI) GUI.Label(new Rect(16, H - 84, 300, 68), "<size=13>WASD 걷기 · Shift 빨리 걷기\nE 쪼기 · Space 푸드덕 · Q 구구</size>", new GUIStyle(sBox) { alignment = TextAnchor.MiddleLeft, fontStyle = FontStyle.Normal });
+            if (!touchUI) GUI.Label(new Rect(W - insR - 16 - 430, H - 58, 430, 42), "<size=13>WASD 걷기 · Shift 빨리 걷기 · E 쪼기 · Space 푸드덕 · Q 구구</size>", new GUIStyle(sBox) { fontStyle = FontStyle.Normal });
         }
         if (IsGuard)
         {
             GUI.DrawTexture(new Rect(W / 2 - 1, H / 2 - 12, 2, 8), texWhite); GUI.DrawTexture(new Rect(W / 2 - 1, H / 2 + 4, 2, 8), texWhite);
             GUI.DrawTexture(new Rect(W / 2 - 12, H / 2 - 1, 8, 2), texWhite); GUI.DrawTexture(new Rect(W / 2 + 4, H / 2 - 1, 8, 2), texWhite);
             GUI.Label(new Rect(W / 2 - 150, H - 64, 300, 48), "총알 " + ammo + "발 · 검거 " + catches + "명", sBox);
-            if (!touchUI) GUI.Label(new Rect(16, H - 84, 300, 68), "<size=13>WASD 이동 · Shift 달리기\n클릭 사격 · V 시점 전환</size>", new GUIStyle(sBox) { alignment = TextAnchor.MiddleLeft, fontStyle = FontStyle.Normal });
+            if (!touchUI) GUI.Label(new Rect(W - insR - 16 - 380, H - 58, 380, 42), "<size=13>WASD 이동 · Shift 달리기 · 클릭 사격 · V 시점 전환</size>", new GUIStyle(sBox) { fontStyle = FontStyle.Normal });
         }
         if (mine && !touchUI && Cursor.lockState != CursorLockMode.Locked) GUI.Label(new Rect(W / 2 - 170, H * 0.62f, 340, 42), "화면을 클릭하면 조작할 수 있어요", sBox);
         if (phase == "countdown" && cd > 0)
@@ -1442,12 +1606,20 @@ public class Game : MonoBehaviour
 
     void ResultGui()
     {
-        float h = 130 + reveal.Count * 30;
-        var r = new Rect(W / 2 - 240, H - h - 30, 480, h);
+        // 화면 한가운데 크게: 이긴 편은 WIN, 진 편은 LOSE (관전자에게는 이긴 편을 알려 준다)
+        string mine = IsGuard ? "guard" : role == "pigeon" ? "pigeon" : "";
+        bool won = mine == endSide;
+        string big = mine != "" ? (won ? "WIN" : "LOSE") : (endSide == "pigeon" ? "비둘기 WIN" : "경비 WIN");
+        var bigStyle = new GUIStyle(sTitle) { fontSize = mine != "" ? 120 : 64, alignment = TextAnchor.MiddleCenter };
+        bigStyle.normal.textColor = Color.black;
+        GUI.Label(new Rect(4, H * 0.14f + 4, W, 150), big, bigStyle);
+        bigStyle.normal.textColor = mine != "" && !won ? new Color(1f, 0.42f, 0.34f) : new Color(0.78f, 0.94f, 0.24f);
+        GUI.Label(new Rect(0, H * 0.14f, W, 150), big, bigStyle);
+        float h = 200 + reveal.Count * 30;
+        var r = new Rect(W / 2 - 240, H * 0.14f + 170, 480, h);
         GUI.Box(r, GUIContent.none, sCard);
         GUILayout.BeginArea(new Rect(r.x + 28, r.y + 20, r.width - 56, r.height - 40));
-        bool iWon = (role == "pigeon" || IsGuard) && winners.Contains(myName);
-        GUILayout.Label("<size=30><b>" + (endSide == "pigeon" ? "비둘기 승리" : "경비 승리") + "</b></size>" + (iWon ? "  <color=#c8f03c>이겼어요!</color>" : ""), sLabel);
+        GUILayout.Label("<size=24><b>" + (endSide == "pigeon" ? "비둘기 승리" : "경비 승리") + "</b></size>", sLabel);
         GUILayout.Label(endWhy == "time" ? "비둘기가 끝까지 버텼어요." : endWhy == "ammo" ? "경비의 총알이 떨어졌어요." : endWhy == "none" ? "경비가 비둘기를 전부 잡았어요." : "남은 사람이 없어서 끝났어요.", sSub);
         GUILayout.Space(8);
         foreach (var rv in reveal)
@@ -1459,6 +1631,15 @@ public class Game : MonoBehaviour
             GUILayout.Label(st, sSub);
             GUILayout.EndHorizontal();
         }
+        GUILayout.Space(10);
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("홈으로", sBtn2)) { goingHome = true; if (net != null) net.Close(); else Show(Scr.Menu); }
+        GUILayout.Space(8);
+        GUI.enabled = hostId == myId;
+        if (GUILayout.Button("재경기", sBtn)) Send("{\"t\":\"again\"}");
+        GUI.enabled = true;
+        GUILayout.EndHorizontal();
+        if (hostId != myId) GUILayout.Label("재경기는 방장이 시작합니다.", sSub);
         GUILayout.EndArea();
     }
 }

@@ -5,15 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>누구구구 (웹 테스트판)</title>
 <style>
-  :root { --bg:rgba(17,19,24,.82); --line:rgba(255,255,255,.1); --text:#f4f5f7; --sub:#a4a9b3; --accent:#c8f03c; --accent-ink:#151a05; --red:#ff6b57; --field:rgba(255,255,255,.07); }
+  :root { --bg:linear-gradient(150deg, rgba(48,62,128,.88), rgba(24,28,62,.9) 55%, rgba(22,74,88,.88)); --line:rgba(170,200,255,.26); --text:#f4f5f7; --sub:#a4a9b3; --accent:#c8f03c; --accent-ink:#151a05; --red:#ff6b57; --field:rgba(255,255,255,.1); }
   * { box-sizing:border-box; }
   html, body { margin:0; height:100%; overflow:hidden; background:#9fb6c8; color:var(--text);
     font-family:Pretendard,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif; -webkit-font-smoothing:antialiased; }
-  canvas { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  #c { position:fixed; inset:0; width:100%; height:100%; display:block; }
   .screen { position:fixed; inset:0; display:none; align-items:center; justify-content:center; padding:20px; }
   .screen.on { display:flex; }
   .card { background:var(--bg); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); border:1px solid var(--line); border-radius:20px;
     box-shadow:0 24px 60px rgba(0,0,0,.35); padding:28px; width:min(420px,100%); max-height:100%; overflow:auto; }
+  #lobby { align-items:flex-start; justify-content:space-between; gap:16px; pointer-events:none; }
+  .card.side { width:300px; padding:22px; pointer-events:auto; flex:0 0 auto; }
+  @media (max-width:760px) { #lobby { flex-direction:column; align-items:stretch; overflow:auto; } .card.side { width:auto; } }
+  #stageTags { position:fixed; inset:0; pointer-events:none; }
+  #stageTags div { position:absolute; transform:translate(-50%,-100%); background:var(--bg); border:1px solid var(--line); color:var(--text); font-weight:700; font-size:13px; padding:4px 10px; border-radius:999px; white-space:nowrap; }
+  #stageTags div.me { background:var(--accent); color:var(--accent-ink); border-color:transparent; }
+  #resBig { font-size:84px; font-weight:900; letter-spacing:4px; line-height:1; color:var(--accent); } #resBig.lose { color:var(--red); }
   .card.wide { width:min(820px,100%); display:grid; grid-template-columns:320px 1fr; gap:32px; }
   h1 { margin:0 0 6px; font-size:34px; font-weight:800; letter-spacing:-.02em; } h1 span { color:var(--accent); }
   h2 { margin:18px 0 4px; font-size:15px; font-weight:700; }
@@ -47,11 +54,16 @@
   #who div { background:var(--bg); backdrop-filter:blur(12px); border:1px solid var(--line); border-radius:10px; padding:6px 12px; font-size:13px; font-weight:700; color:var(--text); display:flex; gap:10px; justify-content:space-between; min-width:150px; }
   #who div.me { border-color:var(--accent); } #who div.out { opacity:.5; } #who div.out b { text-decoration:line-through; font-weight:700; }
   #who i { font-style:normal; font-size:12px; color:var(--accent); } #who div.out i { color:var(--red); }
-  #status { left:50%; bottom:16px; transform:translateX(-50%); width:460px; text-align:center; }
+  #status { left:50%; bottom:16px; transform:translateX(-50%); width:340px; text-align:center; }
   #gauges { display:flex; gap:16px; } #gauges > div { flex:1; } #gauges span { display:block; font-size:12px; opacity:.75; text-align:left; }
   #statusText:empty { display:none; } #statusText { display:block; margin-bottom:8px; }
   .bar { height:8px; border-radius:99px; background:rgba(255,255,255,.14); margin-top:6px; overflow:hidden; } .bar i { display:block; height:100%; border-radius:99px; background:var(--accent); }
-  #keys { left:16px; bottom:16px; font-size:13px; font-weight:500; line-height:1.9; color:var(--sub); }
+  #keys { right:16px; bottom:16px; font-size:13px; font-weight:500; color:var(--sub); display:flex; gap:10px; white-space:nowrap; padding:9px 12px; font-size:12px; }
+  #keys span { display:flex; gap:6px; align-items:center; }
+  #mini { position:absolute; left:16px; bottom:16px; width:176px; height:176px; border-radius:16px; border:1px solid var(--line); background:var(--bg); backdrop-filter:blur(12px); }
+  #role.guard { background:linear-gradient(150deg, rgba(150,84,30,.9), rgba(70,36,24,.9)); } #role.pigeon { background:linear-gradient(150deg, rgba(64,110,40,.9), rgba(24,60,52,.9)); }
+  @media (max-width:1240px) { #keys { display:none !important; } }
+  @media (max-width:900px) { #mini { width:120px; height:120px; } }
   #cd { position:absolute; left:0; right:0; top:30%; text-align:center; font-size:128px; font-weight:800; color:#fff; text-shadow:0 6px 30px rgba(0,0,0,.45); }
   #cross { position:absolute; left:50%; top:50%; width:22px; height:22px; margin:-11px; display:none;
     background:linear-gradient(#fff,#fff) center/2px 100% no-repeat, linear-gradient(#fff,#fff) center/100% 2px no-repeat; mix-blend-mode:difference; }
@@ -66,54 +78,14 @@
 <body>
 <canvas id="c"></canvas>
 
-<div class="screen on" id="home"><div class="card">
-  <h1>누구<span>구구</span></h1>
-  <p>비둘기 떼에 숨어 경비를 따돌리세요.</p>
-  <label>이름</label><input id="inName" maxlength="12" placeholder="이름을 입력하세요">
-  <button id="goCreate">방 만들기</button>
-  <button id="goFind" class="ghost">방 찾기</button>
-  <div class="err" id="errHome"></div>
-  <p class="small">웹 테스트판 · 키보드와 마우스로만 조작합니다.</p>
-</div></div>
-
-<div class="screen" id="create"><div class="card">
-  <h1>방 만들기</h1>
-  <label>방 제목</label><input id="inTitle" maxlength="20" placeholder="예: 점심 내기 한 판">
-  <label>인원</label><select id="inMax"></select>
-  <label>제한시간</label>
-  <div class="seg" id="inTime"><button data-v="60">1분</button><button data-v="180" class="on">3분</button><button data-v="300">5분</button></div>
-  <label>맵</label><select id="inMap"><option value="rooftop">고층 빌딩 옥상</option></select>
-  <div class="row" style="margin-top:8px"><button class="ghost back">뒤로</button><button id="doCreate">만들기</button></div>
-  <div class="err" id="errCreate"></div>
-</div></div>
-
-<div class="screen" id="find"><div class="card">
-  <h1>방 찾기</h1>
-  <p>친구에게 받은 입장번호 6자리를 입력하세요.</p>
-  <label>입장번호</label><input id="inRoom" maxlength="6" inputmode="numeric" placeholder="000000">
-  <div class="row" style="margin-top:8px"><button class="ghost back">뒤로</button><button id="doFind">들어가기</button></div>
-  <div class="err" id="errFind"></div>
-</div></div>
-
-<div class="screen" id="lobby"><div class="card wide">
+<div class="screen on" id="home"><div class="card wide">
   <div>
-    <h1 id="lbTitle" style="font-size:24px"></h1>
-    <p id="lbInfo"></p>
-    <label>입장번호</label><div class="code" id="lbCode"></div>
-    <label>초대 링크</label><div class="small" id="lbLink"></div>
-    <div class="row"><button class="ghost" id="cpCode">번호 복사</button><button class="ghost" id="cpLink">링크 복사</button></div>
-    <label>내 닉네임</label>
-    <div class="row"><input id="lbName" maxlength="12" placeholder="닉네임"><button class="ghost" id="setName" style="flex:0 0 96px">변경</button></div>
-    <label id="lbCount"></label><div id="lbPlayers"></div>
-    <div id="hostBox">
-      <div class="row">
-        <div><label>봇</label><select id="bots"></select></div>
-        <div><label>내 역할</label><select id="wantRole"><option value="random">아무거나</option><option value="guard">경비</option><option value="pigeon">비둘기</option></select></div>
-      </div>
-      <button id="start">시작</button>
-    </div>
-    <p id="waitHost" style="margin-top:16px">방장이 시작하면 바로 들어갑니다.</p>
-    <div class="err" id="errLobby"></div>
+    <h1>누구<span>구구</span></h1>
+    <p>비둘기 떼에 숨어 경비를 따돌리세요.</p>
+    <button id="goCreate">방 만들기</button>
+    <button id="goFind" class="ghost">방 찾기</button>
+    <div class="err" id="errHome"></div>
+    <p class="small">웹 테스트판 · 키보드와 마우스로만 조작합니다.</p>
   </div>
   <div>
     <div class="rule"><h2>비둘기</h2><p>진짜 비둘기 틈에 숨어서 제한시간을 버티면 이깁니다. 같은 편은 머리 위 이름표로 알아볼 수 있어요.</p>
@@ -124,14 +96,67 @@
   </div>
 </div></div>
 
+<div class="screen" id="create"><div class="card">
+  <h1>방 만들기</h1>
+  <label>방 제목</label><input id="inTitle" maxlength="20" placeholder="예: 점심 내기 한 판">
+  <div class="row">
+    <div><label>인원</label><select id="inMax"></select></div>
+    <div><label>봇</label><select id="bots"></select></div>
+  </div>
+  <label>제한시간</label>
+  <div class="seg" id="inTime"><button data-v="60">1분</button><button data-v="180" class="on">3분</button><button data-v="300">5분</button></div>
+  <label>맵</label><select id="inMap"><option value="rooftop">고층 빌딩 옥상</option></select>
+  <div class="row">
+    <div><label>내 닉네임</label><input id="inName" maxlength="12" placeholder="닉네임"></div>
+    <div><label>내 역할</label><select id="wantRole"><option value="random">아무거나</option><option value="guard">경비</option><option value="pigeon">비둘기</option></select></div>
+  </div>
+  <div class="row" style="margin-top:8px"><button class="ghost back">뒤로</button><button id="doCreate">만들기</button></div>
+  <div class="err" id="errCreate"></div>
+</div></div>
+
+<div class="screen" id="find"><div class="card">
+  <h1>방 찾기</h1>
+  <p>친구에게 받은 입장번호 6자리를 입력하세요. 닉네임은 들어가서 정할 수 있어요.</p>
+  <label>입장번호</label><input id="inRoom" maxlength="6" inputmode="numeric" placeholder="000000">
+  <div class="row" style="margin-top:8px"><button class="ghost back">뒤로</button><button id="doFind">들어가기</button></div>
+  <div class="err" id="errFind"></div>
+</div></div>
+
+<div class="screen" id="lobby">
+  <div class="card side">
+    <h1 id="lbTitle" style="font-size:22px"></h1>
+    <p id="lbInfo"></p>
+    <label>입장번호</label><div class="code" id="lbCode"></div>
+    <label>초대 링크</label><div class="small" id="lbLink"></div>
+    <div class="row"><button class="ghost" id="cpCode">번호 복사</button><button class="ghost" id="cpLink">링크 복사</button></div>
+    <label>내 닉네임</label>
+    <div class="row"><input id="lbName" maxlength="12" placeholder="닉네임"><button class="ghost" id="setName" style="flex:0 0 84px;margin-top:0">변경</button></div>
+    <div id="hostBox"><button id="start">시작</button></div>
+    <p id="waitHost" style="margin-top:16px">방장이 시작하면 바로 들어갑니다.</p>
+    <div class="err" id="errLobby"></div>
+  </div>
+  <div class="card side">
+    <h2 id="lbCount" style="margin-top:0"></h2>
+    <div id="lbPlayers"></div>
+  </div>
+</div>
+<div id="stageTags"></div>
+
 <div id="hud">
   <div class="box" id="role"></div><div class="box" id="timer"></div><div class="box" id="left"></div>
   <div id="who"></div><div id="tags"></div><div id="feed"></div><div id="cd"></div><div id="cross"></div>
   <div class="box" id="hint">화면을 클릭하면 조작할 수 있어요</div>
   <div class="box" id="status"><span id="statusText"></span><div id="gauges"><div><span>체력</span><div class="bar" id="hpBar"><i></i></div></div><div><span>배고픔</span><div class="bar" id="bar"><i></i></div></div></div></div>
   <div class="box" id="keys"></div>
+  <canvas id="mini" width="352" height="352"></canvas>
 </div>
-<div class="screen" id="result"><div class="card"><h1 id="resTitle" style="font-size:28px"></h1><p id="resWhy"></p><div id="resList" style="margin-top:14px"></div></div></div>
+<div class="screen" id="result"><div class="card" style="text-align:center">
+  <div id="resBig"></div>
+  <h2 id="resTitle" style="margin:4px 0 6px"></h2><p id="resWhy"></p>
+  <div id="resList" style="margin-top:14px;text-align:left"></div>
+  <div class="row" style="margin-top:8px"><button class="ghost" id="goHome">홈으로</button><button id="again">재경기</button></div>
+  <p class="small" id="againHint" style="margin-top:10px"></p>
+</div></div>
 <div id="loading">맵을 불러오는 중</div>
 <script type="module" src="/game.js"></script>
 </body>
