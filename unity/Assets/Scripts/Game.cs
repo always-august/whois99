@@ -74,6 +74,7 @@ public class Game : MonoBehaviour
     bool showFps;
     bool alive, botsTouched;
     float full;
+    int hp = 2;      // 남은 체력. 총에 두 번 맞으면 잡힌다
     readonly List<(int id, string name)> lobby = new List<(int, string)>();
     readonly Dictionary<int, Bird> birds = new Dictionary<int, Bird>();
     readonly List<Bird> leaving = new List<Bird>();
@@ -639,7 +640,7 @@ public class Game : MonoBehaviour
                 if (m["phase"].S() == "lobby" && myId != 0) { ClearRound(); phase = "lobby"; Show(Scr.Lobby); }
                 break;
             case "round":
-                ClearRound(); specList.Clear(); specI = 0;
+                ClearRound(); specList.Clear(); specI = 0; hp = 2;
                 role = m["role"].S();
                 if (!touchUI && role != "spectator" && autoRole == "") Cursor.lockState = CursorLockMode.Locked; birdId = m["birdId"].I(); alive = role == "pigeon";
                 full = m["full"].F(); lives = m["lives"].I(); catches = 0; total = m["total"].I();
@@ -671,7 +672,7 @@ public class Game : MonoBehaviour
                 foreach (var o in m["list"].Arr()) { var a = o.Arr(); specList.Add((a[0].S(), a[1].I())); }
                 if (specI >= specList.Count) specI = 0;
                 break;
-            case "me": full = m["full"].F(); lives = m["lives"].I(); catches = m["catches"].I(); break;
+            case "me": if (m.ContainsKey("hp")) hp = m["hp"].I(); full = m["full"].F(); lives = m["lives"].I(); catches = m["catches"].I(); break;
             case "s": OnSnap(m); break;
             case "end": OnEnd(m); break;
         }
@@ -1391,14 +1392,22 @@ public class Game : MonoBehaviour
         if (PlayingBird)
         {
             bool low = full < 28, zero = full <= 0;
-            var br = new Rect(W / 2 - 180, H - 84, 360, 68);
+            // 체력과 배고픔 게이지를 같은 크기로 나란히 둔다
+            var br = new Rect(W / 2 - 230, H - 84, 460, 68);
             GUI.Box(br, GUIContent.none, sBox);
-            GUI.Label(new Rect(br.x, br.y + 6, br.width, 30), zero ? "몸이 길어졌어요! 식빵을 먹으세요" : low ? "배고파요. 식빵을 찾으세요" : "배고픔", sCenter);
+            if (zero || low) GUI.Label(new Rect(br.x, br.y - 46, br.width, 38), zero ? "몸이 길어졌어요! 식빵을 먹으세요" : "배고파요. 식빵을 찾으세요", sBox);
             var bar = new GUIStyle(); bar.border = new RectOffset(4, 4, 4, 4);
-            bar.normal.background = texBarBg; GUI.Box(new Rect(br.x + 18, br.y + 44, br.width - 36, 8), GUIContent.none, bar);
-            float bw = (br.width - 36) * Mathf.Clamp01(full / 100f);
-            if (bw >= 8) { bar.normal.background = low ? texBarRed : texBar; GUI.Box(new Rect(br.x + 18, br.y + 44, bw, 8), GUIContent.none, bar); }
-            if (!touchUI) GUI.Label(new Rect(16, H - 84, 330, 68), "<size=13>WASD 걷기 · Shift 빨리 걷기\nE 쪼기 · Space 푸드덕 · Q 구구</size>", new GUIStyle(sBox) { alignment = TextAnchor.MiddleLeft, fontStyle = FontStyle.Normal });
+            float gw = (br.width - 36 - 16) / 2f;
+            void Gauge(float gx0, string label, float v, Texture2D fill)
+            {
+                GUI.Label(new Rect(gx0, br.y + 8, gw, 26), "<size=13>" + label + "</size>", new GUIStyle(sCenter) { alignment = TextAnchor.MiddleLeft });
+                bar.normal.background = texBarBg; GUI.Box(new Rect(gx0, br.y + 44, gw, 8), GUIContent.none, bar);
+                float bw = gw * Mathf.Clamp01(v);
+                if (bw >= 8) { bar.normal.background = fill; GUI.Box(new Rect(gx0, br.y + 44, bw, 8), GUIContent.none, bar); }
+            }
+            Gauge(br.x + 18, "체력", hp / 2f, hp <= 1 ? texBarRed : texBar);
+            Gauge(br.x + 18 + gw + 16, "배고픔", full / 100f, low ? texBarRed : texBar);
+            if (!touchUI) GUI.Label(new Rect(16, H - 84, 300, 68), "<size=13>WASD 걷기 · Shift 빨리 걷기\nE 쪼기 · Space 푸드덕 · Q 구구</size>", new GUIStyle(sBox) { alignment = TextAnchor.MiddleLeft, fontStyle = FontStyle.Normal });
         }
         if (IsGuard)
         {

@@ -343,7 +343,7 @@ function onMsg(m) {
       break;
     }
     case 'round': {
-      clearRound(); spec.list = []; spec.i = 0;
+      clearRound(); spec.list = []; spec.i = 0; S.hp = 2;
       Object.assign(S, { role: m.role, birdId: m.birdId, alive: m.role === 'pigeon' || m.role === 'guard', full: m.full, catches: 0, total: m.total, ammo: m.ammo, guardName: m.guardName, time: m.time, cd: Math.ceil(m.cd), phase: m.cd > 0 ? 'countdown' : 'playing' });
       for (const [id, x, z, h, v] of m.birds) addBird(id, x, z, h, v);
       for (const [id, x, z] of m.crumbs) addCrumb(id, x, z);
@@ -363,7 +363,7 @@ function onMsg(m) {
       say(S.role === 'pigeon' ? '경비 ' + S.guardName + ' 님에게 들키지 마세요' : isGuard() ? '사람이 조종하는 비둘기를 찾아 쏘세요' : '진행 중인 판을 구경합니다');
       break;
     }
-    case 'me': S.full = m.full; S.catches = m.catches; break;
+    case 'me': S.full = m.full; S.catches = m.catches; if (m.hp !== undefined) S.hp = m.hp; break;
     case 'spec': spec.list = m.list; if (spec.i >= spec.list.length) spec.i = 0; break;
     case 's': onSnap(m); break;
     case 'end': onEnd(m); break;
@@ -624,9 +624,12 @@ function frame(now) {
     $('hint').textContent = watching() ? '클릭하거나 ← → 로 다른 사람 시점 보기' : '화면을 클릭하면 조작할 수 있어요';
     $('hint').style.display = watching() || ((bird || guard) && document.pointerLockElement !== $('c')) ? '' : 'none';
     $('status').style.display = bird || guard ? '' : 'none'; $('keys').style.display = bird || guard ? '' : 'none';
-    $('bar').style.display = bird ? '' : 'none';
+    $('gauges').style.display = bird ? '' : 'none';
     if (bird) {
-      $('statusText').textContent = S.full <= 0 ? '몸이 길어졌어요! 식빵을 먹으세요' : S.full < 28 ? '배고파요. 식빵을 찾으세요' : '배고픔';
+      $('statusText').textContent = S.full <= 0 ? '몸이 길어졌어요! 식빵을 먹으세요' : S.full < 28 ? '배고파요. 식빵을 찾으세요' : '';
+      const hp = S.hp === undefined ? 2 : S.hp;
+      $('hpBar').firstChild.style.width = Math.max(0, Math.min(100, hp * 50)) + '%';
+      $('hpBar').firstChild.style.background = hp <= 1 ? 'var(--red)' : '#6fd66f';
       $('bar').firstChild.style.width = Math.max(0, Math.min(100, S.full)) + '%';
       $('bar').firstChild.style.background = S.full < 28 ? 'var(--red)' : 'var(--accent)';
     } else if (guard) $('statusText').textContent = '총알 ' + S.ammo + '발 · 검거 ' + S.catches + '명';

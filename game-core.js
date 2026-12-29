@@ -485,7 +485,7 @@ function tick(room) {
     if (p.ws.readyState !== 1) continue;
     p.ws.send(snap);
     if (!(p.role === 'guard' || (p.role === 'pigeon' && p.alive)) && p.specSent !== spec) { p.specSent = spec; p.ws.send(spec); }
-    if ((p.role === 'pigeon' && p.alive) || p.role === 'guard') p.ws.send(JSON.stringify({ t: 'me', full: Math.round(p.full), lives: p.lives, catches: p.catches }));
+    if ((p.role === 'pigeon' && p.alive) || p.role === 'guard') p.ws.send(JSON.stringify({ t: 'me', hp: HITS_TO_CATCH - (p.hits || 0), full: Math.round(p.full), lives: p.lives, catches: p.catches }));
   }
   if (room.pendingEnd) { const why = room.pendingEnd; room.pendingEnd = null; endRound(room, why); }
 }

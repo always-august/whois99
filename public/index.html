@@ -43,8 +43,10 @@
   #role { left:16px; top:16px; } #left { right:16px; top:16px; } #timer { left:50%; top:16px; transform:translateX(-50%); font-size:22px; font-variant-numeric:tabular-nums; }
   #feed { position:absolute; top:76px; left:50%; transform:translateX(-50%); display:flex; flex-direction:column; gap:8px; align-items:center; }
   #feed div { background:var(--accent); color:var(--accent-ink); font-weight:700; padding:8px 16px; border-radius:999px; font-size:14px; }
-  #status { left:50%; bottom:16px; transform:translateX(-50%); width:360px; text-align:center; }
-  #bar { height:8px; border-radius:99px; background:rgba(255,255,255,.14); margin-top:10px; overflow:hidden; } #bar i { display:block; height:100%; border-radius:99px; background:var(--accent); }
+  #status { left:50%; bottom:16px; transform:translateX(-50%); width:460px; text-align:center; }
+  #gauges { display:flex; gap:16px; } #gauges > div { flex:1; } #gauges span { display:block; font-size:12px; opacity:.75; text-align:left; }
+  #statusText:empty { display:none; } #statusText { display:block; margin-bottom:8px; }
+  .bar { height:8px; border-radius:99px; background:rgba(255,255,255,.14); margin-top:6px; overflow:hidden; } .bar i { display:block; height:100%; border-radius:99px; background:var(--accent); }
   #keys { left:16px; bottom:16px; font-size:13px; font-weight:500; line-height:1.9; color:var(--sub); }
   #cd { position:absolute; left:0; right:0; top:30%; text-align:center; font-size:128px; font-weight:800; color:#fff; text-shadow:0 6px 30px rgba(0,0,0,.45); }
   #cross { position:absolute; left:50%; top:50%; width:22px; height:22px; margin:-11px; display:none;
@@ -122,7 +124,7 @@
   <div class="box" id="role"></div><div class="box" id="timer"></div><div class="box" id="left"></div>
   <div id="tags"></div><div id="feed"></div><div id="cd"></div><div id="cross"></div>
   <div class="box" id="hint">화면을 클릭하면 조작할 수 있어요</div>
-  <div class="box" id="status"><span id="statusText"></span><div id="bar"><i></i></div></div>
+  <div class="box" id="status"><span id="statusText"></span><div id="gauges"><div><span>체력</span><div class="bar" id="hpBar"><i></i></div></div><div><span>배고픔</span><div class="bar" id="bar"><i></i></div></div></div></div>
   <div class="box" id="keys"></div>
 </div>
 <div class="screen" id="result"><div class="card"><h1 id="resTitle" style="font-size:28px"></h1><p id="resWhy"></p><div id="resList" style="margin-top:14px"></div></div></div>
