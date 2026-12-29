@@ -155,6 +155,8 @@ const S = { scr: 'home', myId: 0, hostId: 0, code: '', role: 'none', phase: 'lob
 const birds = new Map(), leaving = [], crumbs = new Map(), fx = [], mates = new Map();   // mates: birdId → { name, el }
 // 경비는 여러 명일 수 있다. GS: 번호 → 경비, MY: 내가 조종하는 경비, G: 지금 다루는(또는 보고 있는) 경비
 const newG = () => ({ v: null, x: 0, z: 0, yaw: 0, pitch: 0, tx: 0, tz: 0, tyaw: 0, tpitch: 0, speed: 0, phase: 0, recoil: 0 });
+const PROTO = 2;      // 서버(game-core.js)의 PROTO 와 같아야 한다
+if (sessionStorage.getItem('gugu-reloaded')) { sessionStorage.removeItem('gugu-reloaded'); setTimeout(() => { $('errHome').textContent = '새 버전이 올라와서 화면을 새로 불러왔어요. 다시 들어와 주세요.'; }, 0); }
 const GS = new Map();
 let G = newG(), MY = null;
 const me = { x: 0, z: 0, h: 0, peckT: 0, hopT: -1, hopCd: 0, cooCd: 0, shotCd: 0 };
@@ -327,7 +329,10 @@ function connect(first) {
 }
 function onMsg(m) {
   switch (m.t) {
-    case 'joined': S.myId = m.id; S.code = m.code; clearRound(); show('lobby'); break;
+    case 'joined':
+      // 서버가 새 버전인데 이 화면이 옛 코드면 새로고침한다 (배포 전에 열어 둔 탭)
+      if (m.v !== PROTO && !sessionStorage.getItem('gugu-reloaded')) { sessionStorage.setItem('gugu-reloaded', '1'); location.reload(); return; }
+      S.myId = m.id; S.code = m.code; clearRound(); show('lobby'); break;
     case 'err': setErr(m.msg); if (!S.myId) ws.close(); break;
     case 'lobby': {
       S.hostId = m.host; S.code = m.code; S.roundTime = m.time;

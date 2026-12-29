@@ -14,6 +14,7 @@ const LIVES = 3;            // 진짜 비둘기를 잘못 덮칠 수 있는 횟�
 const HUNGER_SECONDS = (typeof process !== 'undefined' && +process.env.HUNGER_SECONDS) || 75;   // 배가 가득 찬 상태에서 바닥까지 걸리는 시간  // 가득 찬 배가 비는 데 걸리는 시간
 const EAT_GAIN = 20;
 const MAX_GUARDS = 3;
+const PROTO = 2;               // 주고받는 형식이 바뀌면 올린다. 열어 둔 옛 화면은 이 번호를 보고 새로고침한다
 const RESULT_SECONDS = 60;    // 결과 화면에 머무는 시간. 방장이 재경기를 누르면 바로 다음 판으로 간다
 const RUN_HUNGER = 1.5;       // 빨리 걷는 동안 배고픔이 줄어드는 배수
 const AMMO_PER_PIGEON = 3;    // 경비의 총알 수 = 플레이어 비둘기 수 × 3
@@ -82,7 +83,7 @@ function roundMsg(room, p) {
     you: me ? { x: me.x, z: me.z, h: me.h } : null,
     cd: room.phase === 'countdown' ? room.cd : 0,
     time: room.time, full: p.full, lives: p.lives, total: room.total,
-    gs: guardRows(room), ammo: room.ammo,
+    gs: guardRows(room), hu: (guardRows(room)[0] || [0, 0, 0, 0, 0]).slice(1), guardName: (guards(room)[0] || {}).name || '', ammo: room.ammo,
     guards: guards(room).map((g) => [g.id, g.name]),
     // 같은 편 비둘기는 서로 알아본다 (경비와 관전자에게는 보내지 않는다)
     mates: p.role === 'pigeon' ? [...room.players.values()].filter((q) => q.role === 'pigeon' && q !== p).map((q) => [q.birdId, q.name]) : [],
@@ -484,7 +485,7 @@ function tick(room) {
   const snap = JSON.stringify({
     t: 's',
     b: [...room.birds.values()].sort((a, b) => a.id - b.id).map((b) => [b.id, r2(b.x), r2(b.z), r2(b.h), (b.peck ? 1 : 0) | (b.starve ? 2 : 0)]),
-    gs: guardRows(room), ammo: room.ammo,
+    gs: guardRows(room), hu: (guardRows(room)[0] || [0, 0, 0, 0, 0]).slice(1), guardName: (guards(room)[0] || {}).name || '', ammo: room.ammo,
     time: Math.max(0, Math.ceil(room.time)), left: alive(room).length,
     cd: room.phase === 'countdown' ? Math.ceil(room.cd) : 0,
     ev: room.events,
@@ -537,7 +538,7 @@ function onMessage(p, m) {
     Object.assign(p, { name, room: r, role: 'none', birdId: 0, alive: false, full: 0, lives: 0, catches: 0 });
     r.players.set(p.id, p);
     if (!r.hostId) r.hostId = p.id;
-    send(p.ws, { t: 'joined', id: p.id, code });
+    send(p.ws, { t: 'joined', id: p.id, code, v: PROTO });
     bcast(r, lobbyMsg(r));
     if (inRound(r)) { p.role = 'spectator'; send(p.ws, roundMsg(r, p)); }
     return;
