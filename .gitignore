@@ -12,3 +12,5 @@ unity/UserSettings/
 unity/obj/
 unity/*.csproj
 unity/*.sln
+dist/
+.wrangler/

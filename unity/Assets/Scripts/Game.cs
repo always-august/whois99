@@ -47,7 +47,16 @@ public class Game : MonoBehaviour
     Scr formScr = Scr.Menu;
     GUIStyle sBtn2, sDrop, sCode, sCenter, sTouch;
     // 초대 링크: 웹 주소(브라우저에서 바로 입장). 앱은 gugu://서버/번호 링크도 받는다.
-    string RoomLink => "http://" + inServer.Trim().Replace("ws://", "").Replace("http://", "") + "/?room=" + code;
+    string RoomLink
+    {
+        get
+        {
+            string h = inServer.Trim();
+            bool secure = h.StartsWith("https://") || h.StartsWith("wss://") || (!h.Contains("://") && !h.Contains(":") && !h.StartsWith("localhost"));
+            foreach (var pre in new[] { "https://", "http://", "wss://", "ws://" }) if (h.StartsWith(pre)) h = h.Substring(pre.Length);
+            return (secure ? "https://" : "http://") + h.TrimEnd('/') + "/?room=" + code;
+        }
+    }
     // 모바일 조작 (왼쪽 조이스틱, 오른쪽 버튼)
     bool touchUI, runHeld;
     Vector2 stick, stickOrigin, lookPrev;
@@ -559,8 +568,10 @@ public class Game : MonoBehaviour
         error = "";
         PlayerPrefs.SetString("name", inName); PlayerPrefs.SetString("server", inServer);
         string host = inServer.Trim();
-        if (host.StartsWith("http://")) host = host.Substring(7);
-        if (!host.StartsWith("ws://") && !host.StartsWith("wss://")) host = "ws://" + host;
+        // 주소만 적으면: 포트가 붙었거나 localhost 면 ws, 그 밖의 도메인(배포 서버)은 wss 로 붙는다
+        bool secure = host.StartsWith("https://") || host.StartsWith("wss://") || (!host.Contains("://") && !host.Contains(":") && !host.StartsWith("localhost"));
+        foreach (var pre in new[] { "https://", "http://", "wss://", "ws://" }) if (host.StartsWith(pre)) host = host.Substring(pre.Length);
+        host = (secure ? "wss://" : "ws://") + host.TrimEnd('/') + "/ws";
         net = new Net();
         net.Connect(host);
     }

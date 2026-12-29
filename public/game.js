@@ -305,7 +305,7 @@ function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 function connect(first) {
   if (ws) return;
   setErr(''); localStorage.setItem('gugu-name', $('inName').value);
-  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   ws.onopen = () => send(first);
   ws.onmessage = (e) => onMsg(JSON.parse(e.data));
   ws.onclose = () => {
