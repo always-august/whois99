@@ -517,7 +517,63 @@ addEventListener('mousemove', (e) => {
   yaw += e.movementX * 0.003;
   pitch = THREE.MathUtils.clamp(pitch - e.movementY * 0.003, isGuard() ? -1.1 : -1.35, isGuard() ? 0.6 : 1.0);
 });
-const axis = () => ({ ix: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0), iz: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0), run: keys.has('ShiftLeft') || keys.has('ShiftRight') });
+const axis = () => ({ ix: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) + T.sx, iz: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0) + T.sy, run: keys.has('ShiftLeft') || keys.has('ShiftRight') || T.run });
+
+// ------------------------------------------------------------ 터치 조작
+// 왼쪽 절반을 누르면 그 자리에 조이스틱이 생기고, 오른쪽을 끌면 시점이 돈다. 버튼은 오른쪽 아래 한 줄.
+const TOUCH = matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('touch');
+const T = { sx: 0, sy: 0, run: false, stickId: null, ox: 0, oy: 0, lookId: null, lx: 0, ly: 0, moved: 0, role: '' };
+if (TOUCH) {
+  document.body.classList.add('touch');
+  const pad = $('pad'), stick = $('stick'), knob = stick.firstChild, R = 50;
+  const place = (x, y, cls) => { stick.style.left = x + 'px'; stick.style.top = y + 'px'; stick.className = cls; };
+  const idle = () => { T.sx = T.sy = 0; T.stickId = null; knob.style.transform = ''; place(Math.max(190, innerWidth * 0.24), innerHeight - 86, 'idle'); };
+  idle(); addEventListener('resize', () => { if (T.stickId === null) idle(); });
+  pad.addEventListener('touchstart', (e) => {
+    e.preventDefault(); initAudio();
+    for (const t of e.changedTouches) {
+      if (t.clientX < innerWidth * 0.45 && T.stickId === null && !watching()) { T.stickId = t.identifier; T.ox = t.clientX; T.oy = t.clientY; place(t.clientX, t.clientY, 'on'); }
+      else if (T.lookId === null) { T.lookId = t.identifier; T.lx = t.clientX; T.ly = t.clientY; T.moved = 0; }
+    }
+  }, { passive: false });
+  pad.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.identifier === T.stickId) {
+        let dx = t.clientX - T.ox, dy = t.clientY - T.oy; const l = Math.hypot(dx, dy);
+        if (l > R) { dx *= R / l; dy *= R / l; }
+        knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+        T.sx = Math.abs(dx) < 8 ? 0 : dx / R; T.sy = Math.abs(dy) < 8 ? 0 : -dy / R;
+      } else if (t.identifier === T.lookId) {
+        const dx = t.clientX - T.lx, dy = t.clientY - T.ly; T.lx = t.clientX; T.ly = t.clientY; T.moved += Math.abs(dx) + Math.abs(dy);
+        if (S.scr === 'play') { yaw += dx * 0.006; pitch = THREE.MathUtils.clamp(pitch - dy * 0.006, isGuard() ? -1.1 : -1.35, isGuard() ? 0.6 : 1.0); }
+      }
+    }
+  }, { passive: false });
+  const end = (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === T.stickId) idle();
+      if (t.identifier === T.lookId) { T.lookId = null; if (T.moved < 12 && watching()) specNext(1); }      // 관전 중에는 화면을 톡 치면 다음 사람
+    }
+  };
+  pad.addEventListener('touchend', end); pad.addEventListener('touchcancel', end);
+}
+// 역할에 맞는 버튼을 깐다. 가장 자주 쓰는 버튼이 맨 오른쪽
+function layoutTouch() {
+  if (!TOUCH) return;
+  const role = isGuard() ? 'guard' : isBird() ? 'pigeon' : '';
+  if (role === T.role) return;
+  T.role = role; T.run = false;
+  const box = $('tbtns'); box.innerHTML = '';
+  const defs = role === 'guard' ? [['사격', guardShoot], ['달리기', 'run'], ['시점', () => { fpv = !fpv; }]]
+    : role === 'pigeon' ? [['쪼기', doPeck], ['빨리', 'run'], ['푸드덕', doHop], ['구구', doCoo]] : [];
+  for (const [label, act] of defs) {
+    const b = document.createElement('button'); b.textContent = label;
+    b.addEventListener('touchstart', (e) => { e.preventDefault(); initAudio(); if (act === 'run') { T.run = true; b.classList.add('on'); } else act(); }, { passive: false });
+    if (act === 'run') { const up = () => { T.run = false; b.classList.remove('on'); }; b.addEventListener('touchend', up); b.addEventListener('touchcancel', up); }
+    box.append(b);
+  }
+}
 
 function stepMe(dt) {
   me.hopCd -= dt; me.cooCd -= dt;
@@ -749,11 +805,12 @@ function frame(now) {
     $('timer').textContent = ((t / 60) | 0) + ':' + String(t % 60).padStart(2, '0');
     $('left').textContent = '남은 비둘기 ' + S.left + ' / ' + S.total;
     $('cd').textContent = S.phase === 'countdown' && S.cd > 0 ? S.cd : '';
-    $('hint').textContent = watching() ? '클릭하거나 ← → 로 다른 사람 시점 보기' : '화면을 클릭하면 조작할 수 있어요';
+    $('hint').textContent = watching() ? (TOUCH ? '화면을 누르면 다른 사람 시점으로 바뀝니다' : '클릭하거나 ← → 로 다른 사람 시점 보기') : '화면을 클릭하면 조작할 수 있어요';
     $('hint').style.display = watching() || ((bird || guard) && document.pointerLockElement !== $('c')) ? '' : 'none';
     $('status').style.display = bird || guard ? '' : 'none'; $('keys').style.display = bird || guard ? '' : 'none';
     $('gauges').style.display = bird ? '' : 'none';
-    drawMini(bird, guard);
+    drawMini(bird, guard); layoutTouch();
+    if (TOUCH) $('hint').style.display = watching() ? '' : 'none';
     if (bird) {
       $('statusText').textContent = S.full <= 0 ? '몸이 길어졌어요! 식빵을 먹으세요' : S.full < 28 ? '배고파요. 식빵을 찾으세요' : '';
       const hp = S.hp === undefined ? 2 : S.hp;

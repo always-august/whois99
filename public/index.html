@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>누구구구 (웹 테스트판)</title>
 <style>
   :root { --bg:linear-gradient(150deg, rgba(48,62,128,.88), rgba(24,28,62,.9) 55%, rgba(22,74,88,.88)); --line:rgba(170,200,255,.26); --text:#f4f5f7; --sub:#a4a9b3; --accent:#c8f03c; --accent-ink:#151a05; --red:#ff6b57; --field:rgba(255,255,255,.1); }
@@ -63,6 +63,31 @@
   #mini { position:absolute; left:16px; bottom:16px; width:176px; height:176px; border-radius:16px; border:1px solid var(--line); background:var(--bg); backdrop-filter:blur(12px); }
   #role.guard { background:linear-gradient(150deg, rgba(150,84,30,.9), rgba(70,36,24,.9)); } #role.pigeon { background:linear-gradient(150deg, rgba(64,110,40,.9), rgba(24,60,52,.9)); }
   @media (max-width:1240px) { #keys { display:none !important; } }
+  /* 터치 조작 (휴대폰, 태블릿) */
+  #pad { position:absolute; inset:0; display:none; touch-action:none; pointer-events:auto; }
+  #stick { position:absolute; width:120px; height:120px; margin:-60px; border-radius:50%; background:rgba(255,255,255,.22); border:1px solid rgba(255,255,255,.35); display:none; pointer-events:none; }
+  #stick i { position:absolute; left:50%; top:50%; width:54px; height:54px; margin:-27px; border-radius:50%; background:rgba(255,255,255,.8); }
+  #tbtns { position:absolute; right:max(16px, env(safe-area-inset-right)); bottom:14px; display:none; gap:10px; flex-direction:row-reverse; align-items:flex-end; pointer-events:auto; touch-action:none; }
+  #tbtns button { width:64px; height:64px; margin:0; padding:0; border-radius:50%; font-size:13px; font-weight:800; background:var(--bg); color:var(--text); border:1px solid var(--line); -webkit-tap-highlight-color:transparent; user-select:none; -webkit-user-select:none; }
+  #tbtns button:first-child { width:78px; height:78px; font-size:15px; } #tbtns button.on { background:var(--accent); color:var(--accent-ink); }
+  body.touch #pad { display:block; } body.touch #tbtns { display:flex; } body.touch #stick.on, body.touch #stick.idle { display:block; } #stick.idle { opacity:.5; }
+  body.touch #keys { display:none !important; } body.touch #status { width:200px; padding:8px 12px; bottom:10px; left:41%; }
+  body.touch label { margin:8px 0 4px; } body.touch .code { font-size:28px; } body.touch button { height:40px; margin-top:8px; font-size:14px; } body.touch input, body.touch select { height:38px; }
+  body.touch h1 { font-size:22px; } body.touch #lbTitle { font-size:18px !important; } body.touch #stageTags div { font-size:11px; padding:2px 7px; }
+  body.touch #tbtns button { height:64px; margin:0; font-size:13px; } body.touch #tbtns button:first-child { height:78px; }
+  body.touch #mini { width:104px; height:104px; left:max(12px, env(safe-area-inset-left)); bottom:10px; }
+  body.touch #who { top:58px; gap:3px; flex-wrap:wrap; max-height:calc(100vh - 58px - 124px); column-gap:4px; left:max(12px, env(safe-area-inset-left)); }
+  body.touch #who div { padding:3px 8px; font-size:11px; min-width:120px; } body.touch #who i { font-size:10px; }
+  body.touch #role, body.touch #left, body.touch #timer { top:10px; padding:7px 12px; font-size:13px; } body.touch #timer { font-size:17px; }
+  body.touch #role { left:max(12px, env(safe-area-inset-left)); } body.touch #left { right:max(12px, env(safe-area-inset-right)); }
+  body.touch #feed { top:52px; } body.touch #cd { font-size:84px; top:24%; }
+  body.touch .screen { padding:10px; } body.touch .card { padding:18px; } body.touch .card.side { width:250px; padding:16px; }
+  body.touch #resBig { font-size:56px; }
+  /* 세로로 들고 있으면 가로로 돌리라고 알려 준다 */
+  #rotate { position:fixed; inset:0; z-index:50; display:none; align-items:center; justify-content:center; text-align:center; padding:24px; background:linear-gradient(150deg, #30408a, #181c3e 55%, #164a58); color:var(--text); }
+  #rotate b { display:block; font-size:22px; margin:14px 0 6px; } #rotate span { font-size:14px; color:var(--sub); }
+  #rotate svg { animation:turn 1.8s ease-in-out infinite; } @keyframes turn { 0%,20% { transform:rotate(0); } 60%,100% { transform:rotate(-90deg); } }
+  @media (orientation:portrait) and (pointer:coarse) { #rotate { display:flex; } }
   @media (max-width:900px) { #mini { width:120px; height:120px; } }
   #cd { position:absolute; left:0; right:0; top:30%; text-align:center; font-size:128px; font-weight:800; color:#fff; text-shadow:0 6px 30px rgba(0,0,0,.45); }
   #cross { position:absolute; left:50%; top:50%; width:22px; height:22px; margin:-11px; display:none;
@@ -146,6 +171,7 @@
   <div id="who"></div><div id="tags"></div><div id="feed"></div><div id="cd"></div><div id="cross"></div>
   <div class="box" id="hint">화면을 클릭하면 조작할 수 있어요</div>
   <div class="box" id="status"><span id="statusText"></span><div id="gauges"><div><span>체력</span><div class="bar" id="hpBar"><i></i></div></div><div><span>배고픔</span><div class="bar" id="bar"><i></i></div></div></div></div>
+  <div id="pad"></div><div id="stick"><i></i></div><div id="tbtns"></div>
   <div class="box" id="keys"></div>
   <canvas id="mini" width="352" height="352"></canvas>
 </div>
@@ -156,6 +182,7 @@
   <div class="row" style="margin-top:8px"><button class="ghost" id="goHome">홈으로</button><button id="again">재경기</button></div>
   <p class="small" id="againHint" style="margin-top:10px"></p>
 </div></div>
+<div id="rotate"><div><svg width="72" height="72" viewBox="0 0 24 24" fill="none" stroke="#c8f03c" stroke-width="1.6" stroke-linecap="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg><b>휴대폰을 가로로 돌려 주세요</b><span>누구구구는 가로 화면에서만 할 수 있어요.</span></div></div>
 <div id="loading">맵을 불러오는 중</div>
 <script type="module" src="/game.js"></script>
 </body>
