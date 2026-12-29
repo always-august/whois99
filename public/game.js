@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { BIRD, HUNTER, collide, angDiff, rayWorld, raySphere } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
+const SEND = 0.2;      // 내 위치를 서버에 보내는 간격(초). 움직이지 않으면 보내지 않는다.
 const SNAP = 1 / 15, SCALE = 1.17, D2R = Math.PI / 180;
 
 // ------------------------------------------------------------ 렌더러와 월드
@@ -425,7 +426,9 @@ function onEnd(m) {
 // ------------------------------------------------------------ 입력
 const sendPos = () => send({ t: 'pos', x: +me.x.toFixed(3), z: +me.z.toFixed(3), h: +me.h.toFixed(3) });
 const sendHpos = () => send({ t: 'hpos', x: +G.x.toFixed(3), z: +G.z.toFixed(3), yaw: +yaw.toFixed(3), pitch: +pitch.toFixed(3) });
-function doPeck() { if (me.peckT > 0 || me.hopT >= 0) return; me.peckT = BIRD.peckTime; send({ t: 'peck' }); sfx('peck', me.x, me.z, 0.7); }
+let lastSent = [];
+function moved(v) { const ch = v.length !== lastSent.length || v.some((x, i) => Math.abs(x - lastSent[i]) > 0.004); if (ch) lastSent = v; return ch; }
+function doPeck() { if (me.peckT > 0 || me.hopT >= 0) return; me.peckT = BIRD.peckTime; sendPos(); send({ t: 'peck' }); sfx('peck', me.x, me.z, 0.7); }
 function doHop() { if (me.hopT >= 0 || me.hopCd > 0) return; me.hopT = 0; me.hopCd = 1; me.peckT = 0; send({ t: 'hop' }); sfx('flap', me.x, me.z, 0.6); }
 function doCoo() { if (me.cooCd > 0) return; me.cooCd = 1.6; send({ t: 'coo' }); }
 const camFwd = () => ({ x: Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.cos(yaw) * Math.cos(pitch) });
@@ -485,7 +488,7 @@ function stepMe(dt) {
   const b = birds.get(S.birdId);
   if (b) Object.assign(b, { x: me.x, z: me.z, h: me.h, speed: sp, peck: me.peckT > 0, hop: me.hopT });
   sendAcc += dt;
-  if (sendAcc >= SNAP) { sendAcc = 0; sendPos(); }
+  if (sendAcc >= SEND) { sendAcc = 0; if (moved([me.x, me.z, me.h])) sendPos(); }
 }
 function stepGuard(dt) {
   me.shotCd -= dt;
@@ -499,7 +502,7 @@ function stepGuard(dt) {
   }
   G.yaw = yaw; G.pitch = pitch;
   sendAcc += dt;
-  if (sendAcc >= SNAP) { sendAcc = 0; sendHpos(); }
+  if (sendAcc >= SEND) { sendAcc = 0; if (moved([G.x, G.z, yaw, pitch])) sendHpos(); }
 }
 
 // ------------------------------------------------------------ 프레임

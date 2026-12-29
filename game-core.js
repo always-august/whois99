@@ -395,9 +395,27 @@ function startle(room, x, z, exceptId) {
 }
 
 // ---------- 틱 ----------
+// 위치 전송 주기(0.2초)에 해당하는 틱 수. 이만큼에 걸쳐 목표 위치로 고르게 옮긴다.
+const GLIDE_TICKS = 3;
+function glide(b) {
+  if (!(b.nl > 0)) return;
+  b.x += (b.nx - b.x) / b.nl; b.z += (b.nz - b.z) / b.nl; b.h += angDiff(b.nh, b.h) / b.nl;
+  b.nl--;
+}
+function settle(b) { if (b.nl > 0) { b.x = b.nx; b.z = b.nz; b.h = b.nh; b.nl = 0; } }
+function glideGuard(hu) {
+  if (!(hu.nl > 0)) return;
+  hu.x += (hu.nx - hu.x) / hu.nl; hu.z += (hu.nz - hu.z) / hu.nl;
+  hu.yaw += angDiff(hu.nyaw, hu.yaw) / hu.nl; hu.pitch += (hu.npitch - hu.pitch) / hu.nl;
+  hu.nl--;
+}
+function settleGuard(hu) { if (hu.nl > 0) { hu.x = hu.nx; hu.z = hu.nz; hu.yaw = hu.nyaw; hu.pitch = hu.npitch; hu.nl = 0; } }
+
 function tick(room) {
   if (!inRound(room)) return;
   const dt = TICK;
+  for (const p of room.players.values()) if (!p.bot && p.role === 'pigeon' && p.alive) { const b = room.birds.get(p.birdId); if (b) glide(b); }
+  if (room.hu) glideGuard(room.hu);
   if (room.phase === 'countdown') {
     room.cd -= dt;
     if (room.cd <= 0) { room.phase = 'playing'; room.events.push({ e: 'go' }); }
@@ -516,12 +534,16 @@ function onMessage(p, m) {
     case 'pos': {
       const b = mine(), x = num(m.x), z = num(m.z), h = num(m.h);
       if (!b || x === null || z === null || h === null) break;
-      const step = Math.hypot(x - b.x, z - b.z);
-      if (step > 1.5) break; // 순간이동 방지
+      // 클라이언트는 위치를 1초에 5번만 보낸다. 받은 위치는 목표로 두고, 틱마다 그쪽으로 고르게 옮긴다 (glide).
+      const fx = b.nl > 0 ? b.nx : b.x, fz = b.nl > 0 ? b.nz : b.z;
+      const step = Math.hypot(x - fx, z - fz);
+      const gap = Math.max(TICK, Math.min(0.5, (now - (p.lastPos || 0)) / 1000));
+      p.lastPos = now;
+      if (step > 3) break; // 순간이동 방지
       if (step > 0.01) p.still = 0;
-      if (step > BIRD.walk * TICK * 1.5 && b.hopT <= 0) p.susp = clamp01(p.susp + 0.02); // 뛰어다니면 눈에 띈다
-      b.x = x; b.z = z; b.h = h;
-      collide(b, BIRD.r);
+      if (step > BIRD.walk * gap * 1.5 && b.hopT <= 0) p.susp = clamp01(p.susp + 0.06); // 뛰어다니면 눈에 띈다
+      const t = { x, z }; collide(t, BIRD.r);
+      b.nx = t.x; b.nz = t.z; b.nh = h; b.nl = GLIDE_TICKS;
       break;
     }
     case 'hop': {
@@ -540,6 +562,7 @@ function onMessage(p, m) {
     }
     case 'peck': {
       const b = mine();
+      if (b) settle(b);
       if (b && !b.peck && b.hopT <= 0) { b.peck = true; b.peckT = BIRD.peckTime; p.still = 0; }
       break;
     }
@@ -547,14 +570,17 @@ function onMessage(p, m) {
       if (!inRound(room) || p.role !== 'guard') break;
       const x = num(m.x), z = num(m.z), yaw = num(m.yaw), pitch = num(m.pitch);
       if (x === null || z === null || yaw === null || pitch === null) break;
-      room.hu.yaw = yaw; room.hu.pitch = pitch;
-      if (room.phase === 'countdown' || Math.hypot(x - room.hu.x, z - room.hu.z) > 2.5) break;
-      room.hu.x = x; room.hu.z = z;
-      collide(room.hu, HUNTER.r);
+      const hu = room.hu;
+      hu.nyaw = yaw; hu.npitch = pitch; hu.nl = GLIDE_TICKS;
+      if (hu.nx === undefined) { hu.nx = hu.x; hu.nz = hu.z; }
+      if (room.phase === 'countdown' || Math.hypot(x - hu.nx, z - hu.nz) > 4) break;
+      const t = { x, z }; collide(t, HUNTER.r);
+      hu.nx = t.x; hu.nz = t.z;
       break;
     }
     case 'shoot': {
       if (room.phase !== 'playing' || p.role !== 'guard' || room.ammo <= 0 || now - p.lastShot < 700) break;
+      settleGuard(room.hu);
       const d = { x: num(m.dx), y: num(m.dy), z: num(m.dz) };
       if (d.x === null || d.y === null || d.z === null) break;
       const len = Math.hypot(d.x, d.y, d.z);

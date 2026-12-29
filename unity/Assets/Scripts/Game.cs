@@ -725,7 +725,15 @@ public class Game : MonoBehaviour
     }
 
     // ============================================================ 입력과 시뮬레이션
-    void DoPeck() { if (peckT > 0 || Busy) return; peckT = Shared.PeckTime; Send("{\"t\":\"peck\"}"); Sfx(peckClip, mx, mz, 0.7f); }
+    // 내 위치를 서버에 보내는 간격(초). 움직이지 않으면 보내지 않는다.
+    const float SendEvery = 0.2f;
+    float ls0 = 1e9f, ls1, ls2, ls3;
+    bool Moved(float a, float b, float c, float d)
+    {
+        if (Mathf.Abs(a - ls0) < 0.004f && Mathf.Abs(b - ls1) < 0.004f && Mathf.Abs(c - ls2) < 0.004f && Mathf.Abs(d - ls3) < 0.004f) return false;
+        ls0 = a; ls1 = b; ls2 = c; ls3 = d; return true;
+    }
+    void DoPeck() { if (peckT > 0 || Busy) return; peckT = Shared.PeckTime; SendPos(); Send("{\"t\":\"peck\"}"); Sfx(peckClip, mx, mz, 0.7f); }
     void DoHop() { if (Busy || hopCd > 0) return; hopT = 0; hopCd = 1; peckT = 0; Send("{\"t\":\"hop\"}"); Sfx(flapClip, mx, mz, 0.6f); }
     void DoCoo() { if (cooCd > 0) return; cooCd = 1.6f; Send("{\"t\":\"coo\"}"); }
     void SendPos() { Send("{\"t\":\"pos\",\"x\":" + N(mx) + ",\"z\":" + N(mz) + ",\"h\":" + N(mh) + "}"); }
@@ -797,7 +805,7 @@ public class Game : MonoBehaviour
         ring.gameObject.SetActive(tgt != null);
         if (tgt != null) ring.position = new Vector3(tgt.x, 0.02f, tgt.z);
         sendAcc += dt;
-        if (sendAcc >= Shared.Snap) { sendAcc = 0; SendPos(); }
+        if (sendAcc >= SendEvery) { sendAcc = 0; if (Moved(mx, mz, mh, 0)) SendPos(); }
     }
 
     void Beam(Vector3 a, Vector3 b, float w, Color col, float life)
@@ -898,7 +906,8 @@ public class Game : MonoBehaviour
         }
         gyaw = yaw; gpitch = pitch;
         sendAcc += dt;
-        if (sendAcc >= Shared.Snap) { sendAcc = 0; Send("{\"t\":\"hpos\",\"x\":" + N(gx) + ",\"z\":" + N(gz) + ",\"yaw\":" + N(yaw) + ",\"pitch\":" + N(pitch) + "}"); }
+        if (sendAcc >= SendEvery && !Moved(gx, gz, yaw, pitch)) sendAcc = 0;
+        if (sendAcc >= SendEvery) { sendAcc = 0; Send("{\"t\":\"hpos\",\"x\":" + N(gx) + ",\"z\":" + N(gz) + ",\"yaw\":" + N(yaw) + ",\"pitch\":" + N(pitch) + "}"); }
     }
 
     void Animate(Bird b, float dt)
