@@ -20,7 +20,9 @@ const RUN_HUNGER = 1.5;       // 빨리 걷는 동안 배고픔이 줄어드는 
 const AMMO_PER_PIGEON = 3;    // 경비의 총알 수 = 플레이어 비둘기 수 × 3
 const HITS_TO_CATCH = 2;     // 사람 비둘기가 잡히기까지 맞아야 하는 횟수
 const START_FULL = 70;
-const MAX_CRUMBS = 42;
+const MAX_CRUMBS = 18;          // 옥상에 동시에 놓일 수 있는 식빵 수
+const CRUMB_CLUSTER = 3;        // 한 번에 떨어지는 식빵 수
+const CRUMB_EVERY = [9, 14];    // 식빵이 떨어지는 간격(초)
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -61,7 +63,7 @@ function randPoint() {
 }
 function inRound(room) { return room.phase === 'countdown' || room.phase === 'playing'; }
 
-function spawnCluster(room, cx, cz, n = 7) {
+function spawnCluster(room, cx, cz, n = CRUMB_CLUSTER) {
   const added = [];
   for (let i = 0; i < n; i++) {
     const a = rand(0, TAU), d = Math.sqrt(Math.random()) * 1.3;
@@ -135,7 +137,7 @@ function startRound(room, nBots = 0, want = 'random') {
     collide(guard.hu, HUNTER.r);
     guard.hb = guard.bot ? { shotT: Math.min(rand(9, 14), room.roundTime * 0.15), gap: (room.roundTime * 0.75) * gList.length / (pigeons.length + 3), target: 0, aim: 0, chase: 0, tx: 0, tz: 0, wt: 0 } : null;
   });
-  room.ammo = pigeons.length * AMMO_PER_PIGEON;      // 총알은 경비들이 함께 쓴다
+  room.ammo = pigeons.length * AMMO_PER_PIGEON * gList.length;      // 경비 한 명당 비둘기 수의 3배. 경비들이 함께 쓴다
   for (const p of pigeons) {
     Object.assign(p, { role: 'pigeon', alive: true, status: 'alive', by: '', full: START_FULL, lives: LIVES, catches: 0, lastHop: 0, lastCoo: 0, lastAtk: 0, susp: 0.12, still: 0 });
     p.birdId = mk(p.id, p.bot).id;
@@ -470,7 +472,7 @@ function tick(room) {
     }
     room.crumbTimer -= dt;
     if (room.crumbTimer <= 0) {
-      room.crumbTimer = rand(4, 7);
+      room.crumbTimer = rand(CRUMB_EVERY[0], CRUMB_EVERY[1]);
       if (room.crumbs.size < MAX_CRUMBS) { const p = randPoint(); spawnCluster(room, p.x, p.z); }
     }
     const gl = guards(room);
