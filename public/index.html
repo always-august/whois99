@@ -106,10 +106,8 @@
   <label>제한시간</label>
   <div class="seg" id="inTime"><button data-v="60">1분</button><button data-v="180" class="on">3분</button><button data-v="300">5분</button></div>
   <label>맵</label><select id="inMap"><option value="rooftop">고층 빌딩 옥상</option></select>
-  <div class="row">
-    <div><label>내 닉네임</label><input id="inName" maxlength="12" placeholder="닉네임"></div>
-    <div><label>내 역할</label><select id="wantRole"><option value="random">아무거나</option><option value="guard">경비</option><option value="pigeon">비둘기</option></select></div>
-  </div>
+  <label>내 닉네임</label><input id="inName" maxlength="12" placeholder="닉네임">
+  <p class="small" style="margin-top:10px">경비는 시작할 때 무작위로 한 명이 뽑힙니다.</p>
   <div class="row" style="margin-top:8px"><button class="ghost back">뒤로</button><button id="doCreate">만들기</button></div>
   <div class="err" id="errCreate"></div>
 </div></div>

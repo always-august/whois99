@@ -290,7 +290,7 @@ $('goFind').onclick = () => { setErr(''); show('find'); };
 for (const b of document.querySelectorAll('.back')) b.onclick = () => show('home');
 for (const b of $('inTime').children) b.onclick = () => { for (const o of $('inTime').children) o.classList.toggle('on', o === b); };
 $('inRoom').oninput = () => { $('inRoom').value = $('inRoom').value.replace(/\D/g, ''); };
-$('doCreate').onclick = () => { formScr = 'create'; connect({ t: 'create', name: $('inName').value, title: $('inTitle').value, max: +$('inMax').value, map: $('inMap').value, bots: +$('bots').value, role: $('wantRole').value, time: +$('inTime').querySelector('.on').dataset.v }); };
+$('doCreate').onclick = () => { formScr = 'create'; connect({ t: 'create', name: $('inName').value, title: $('inTitle').value, max: +$('inMax').value, map: $('inMap').value, bots: +$('bots').value, time: +$('inTime').querySelector('.on').dataset.v }); };
 // 대기실에서 닉네임 바꾸기
 const setName = () => { const v = $('lbName').value.trim(); if (!v) return; send({ t: 'name', name: v }); localStorage.setItem('gugu-name', v); $('inName').value = v; $('lbName').blur(); };
 $('setName').onclick = setName;

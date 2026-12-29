@@ -1300,17 +1300,8 @@ public class Game : MonoBehaviour
         Field("맵");
         if (GUILayout.Button(MapNames[inMap] + "  ▾", sDrop)) mapOpen = !mapOpen;
         var dropAt = GUILayoutUtility.GetLastRect();
-        GUILayout.BeginHorizontal();
-        GUILayout.BeginVertical();
-        Field("내 닉네임"); inName = GUILayout.TextField(inName, 12, sField, GUILayout.Width(214));
-        GUILayout.EndVertical();
-        GUILayout.Space(12);
-        GUILayout.BeginVertical();
-        Field("내 역할");
-        if (GUILayout.Button(wantRole == "random" ? "아무거나" : wantRole == "guard" ? "경비" : "비둘기", sBtn2))
-            wantRole = wantRole == "random" ? "guard" : wantRole == "guard" ? "pigeon" : "random";
-        GUILayout.EndVertical();
-        GUILayout.EndHorizontal();
+        Field("내 닉네임"); inName = GUILayout.TextField(inName, 12, sField);
+        GUILayout.Label("경비는 시작할 때 무작위로 한 명이 뽑힙니다.", sSub);
         GUILayout.Space(14);
         GUILayout.BeginHorizontal();
         if (Back()) { mapOpen = false; Show(Scr.Menu); }
@@ -1319,7 +1310,7 @@ public class Game : MonoBehaviour
         if (GUILayout.Button(net == null ? "만들기" : "연결하는 중", sBtn))
         {
             mapOpen = false; formScr = Scr.Create;
-            Connect("{\"t\":\"create\",\"name\":" + MiniJson.Quote(inName) + ",\"title\":" + MiniJson.Quote(inTitle) + ",\"max\":" + inMax + ",\"time\":" + inTime + ",\"map\":\"" + MapIds[inMap] + "\",\"bots\":" + bots + ",\"role\":\"" + wantRole + "\"}");
+            Connect("{\"t\":\"create\",\"name\":" + MiniJson.Quote(inName) + ",\"title\":" + MiniJson.Quote(inTitle) + ",\"max\":" + inMax + ",\"time\":" + inTime + ",\"map\":\"" + MapIds[inMap] + "\",\"bots\":" + bots + "}");
         }
         GUI.enabled = true;
         GUILayout.EndHorizontal();
